@@ -223,20 +223,20 @@ def save_user_document(
         conn.commit()
 
 
-def list_user_documents(user_id: str) -> list[dict[str, object]]:
-    """Return document metadata and thumbnails (excluding raw PDF binary)."""
-    with get_connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT id, conversation_id, name, size_bytes, page_count,
-                   chunk_count, access_scope, status, error, thumbnail,
-                   (file_bytes IS NOT NULL) AS has_file, created_at
-            FROM pdf_documents
-            WHERE user_id = %s
-            ORDER BY created_at ASC
-            """,
-            (user_id,),
-        ).fetchall()
+def _query_user_documents(
+    conn: psycopg.Connection, user_id: str
+) -> list[dict[str, object]]:
+    rows = conn.execute(
+        """
+        SELECT id, conversation_id, name, size_bytes, page_count,
+               chunk_count, access_scope, status, error, thumbnail,
+               (file_bytes IS NOT NULL) AS has_file, created_at
+        FROM pdf_documents
+        WHERE user_id = %s
+        ORDER BY created_at ASC
+        """,
+        (user_id,),
+    ).fetchall()
 
     return [
         {
@@ -255,6 +255,12 @@ def list_user_documents(user_id: str) -> list[dict[str, object]]:
         }
         for row in rows
     ]
+
+
+def list_user_documents(user_id: str) -> list[dict[str, object]]:
+    """Return document metadata and thumbnails (excluding raw PDF binary)."""
+    with get_connection() as conn:
+        return _query_user_documents(conn, user_id)
 
 
 def get_user_document_file(
@@ -342,29 +348,29 @@ def clear_user_documents(user_id: str) -> list[str]:
         return [row["id"] for row in rows]
 
 
-def list_user_conversations(user_id: str) -> list[dict[str, object]]:
-    """Fetch all saved conversations and ordered messages for user_id."""
-    with get_connection() as conn:
-        conv_rows = conn.execute(
-            """
-            SELECT id, title, created_at, updated_at
-            FROM conversations
-            WHERE user_id = %s
-            ORDER BY updated_at DESC
-            """,
-            (user_id,),
-        ).fetchall()
+def _query_user_conversations(
+    conn: psycopg.Connection, user_id: str
+) -> list[dict[str, object]]:
+    conv_rows = conn.execute(
+        """
+        SELECT id, title, created_at, updated_at
+        FROM conversations
+        WHERE user_id = %s
+        ORDER BY updated_at DESC
+        """,
+        (user_id,),
+    ).fetchall()
 
-        msg_rows = conn.execute(
-            """
-            SELECT id, conversation_id, role, content, sources,
-                   source_citations, is_error, created_at
-            FROM chat_messages
-            WHERE user_id = %s
-            ORDER BY seq ASC, created_at ASC
-            """,
-            (user_id,),
-        ).fetchall()
+    msg_rows = conn.execute(
+        """
+        SELECT id, conversation_id, role, content, sources,
+               source_citations, is_error, created_at
+        FROM chat_messages
+        WHERE user_id = %s
+        ORDER BY seq ASC, created_at ASC
+        """,
+        (user_id,),
+    ).fetchall()
 
     messages_by_conv: dict[str, list[dict[str, object]]] = {}
     for msg in msg_rows:
@@ -390,6 +396,21 @@ def list_user_conversations(user_id: str) -> list[dict[str, object]]:
         }
         for conv in conv_rows
     ]
+
+
+def list_user_conversations(user_id: str) -> list[dict[str, object]]:
+    """Fetch all saved conversations and ordered messages for user_id."""
+    with get_connection() as conn:
+        return _query_user_conversations(conn, user_id)
+
+
+def get_user_workspace(user_id: str) -> dict[str, list[dict[str, object]]]:
+    """Fetch documents and conversations in one single Supabase DB connection."""
+    with get_connection() as conn:
+        return {
+            "documents": _query_user_documents(conn, user_id),
+            "conversations": _query_user_conversations(conn, user_id),
+        }
 
 
 def sync_user_conversation(

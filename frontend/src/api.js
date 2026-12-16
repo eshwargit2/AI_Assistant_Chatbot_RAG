@@ -44,9 +44,10 @@ async function apiFetch(path, options = {}, fallbackError = 'Request failed.') {
   return response.json()
 }
 
-export function getDocumentFileUrl(docId) {
-  if (!docId || !currentToken) return null
-  return `${API_BASE}/api/documents/${encodeURIComponent(docId)}/file?token=${encodeURIComponent(currentToken)}`
+export function getDocumentFileUrl(docId, tokenOverride = '') {
+  const token = tokenOverride || currentToken
+  if (!docId || !token) return null
+  return `${API_BASE}/api/documents/${encodeURIComponent(docId)}/file?token=${encodeURIComponent(token)}`
 }
 
 export async function registerUser({ name, email, password }) {

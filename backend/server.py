@@ -175,10 +175,11 @@ def get_workspace(
     user: dict[str, str] = Depends(require_user),
 ) -> dict[str, object]:
     """Load authenticated user profile, PDFs, and chat history from Supabase."""
+    workspace = db.get_user_workspace(user["id"])
     return {
         "user": user,
-        "documents": db.list_user_documents(user["id"]),
-        "conversations": db.list_user_conversations(user["id"]),
+        "documents": workspace["documents"],
+        "conversations": workspace["conversations"],
     }
 
 

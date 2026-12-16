@@ -102,7 +102,13 @@ export function WorkspaceProvider({ children }) {
   })
   const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(() => {
     const saved = readJson(AUTH_KEY, null)
-    return Boolean(saved?.user && saved?.token)
+    if (!saved?.user || !saved?.token) return false
+    const savedDocs = readJson(DOCS_KEY, [])
+    const savedConvs = readJson(CONVS_KEY, [])
+    return (
+      (Array.isArray(savedDocs) && savedDocs.length > 0) ||
+      (Array.isArray(savedConvs) && savedConvs.length > 0)
+    )
   })
   const [authModalMode, setAuthModalMode] = useState(null) // null | 'register' | 'login'
 
@@ -157,11 +163,8 @@ export function WorkspaceProvider({ children }) {
     let cancelled = false
     setAuthToken(token)
 
-    Promise.all([
-      fetchWorkspace(),
-      new Promise((resolve) => setTimeout(resolve, 650)),
-    ])
-      .then(([data]) => {
+    fetchWorkspace()
+      .then((data) => {
         if (cancelled) return
         if (Array.isArray(data?.documents)) {
           setDocuments(data.documents)
@@ -258,9 +261,11 @@ export function WorkspaceProvider({ children }) {
       accessibleDocuments[0] ??
       null
     if (!doc) return null
-    const fallbackUrl = doc.hasFile ? getDocumentFileUrl(doc.id) : null
+    const fallbackUrl = doc.hasFile
+      ? getDocumentFileUrl(doc.id, authSession?.token)
+      : null
     return { ...doc, previewUrl: previewUrls[doc.id] ?? fallbackUrl }
-  }, [accessibleDocuments, selectedPdfId, previewUrls])
+  }, [accessibleDocuments, selectedPdfId, previewUrls, authSession?.token])
 
   const stageUpload = useCallback(
     (fileList) => {
@@ -318,7 +323,7 @@ export function WorkspaceProvider({ children }) {
           setConversations((prev) => [created, ...prev])
           setActiveConversationId(created.id)
           scopedConvId = created.id
-          syncConversationApi(created).catch(() => {})
+          await syncConversationApi(created).catch(() => {})
         } else {
           scopedConvId = targetConversationId
           setActiveConversationId(targetConversationId)
@@ -936,8 +941,14 @@ export function WorkspaceProvider({ children }) {
 
   const loginAccount = useCallback(async ({ email, password }) => {
     const data = await loginUser({ email, password })
+    const hasWorkspaceData = Boolean(data?.has_workspace_data)
     setAuthToken(data.token)
-    setIsWorkspaceLoading(true)
+    setIsWorkspaceLoading(hasWorkspaceData)
+    if (!hasWorkspaceData) {
+      setDocuments([])
+      setConversations([])
+      setActiveConversationId(makeId())
+    }
     setAuthSession({ user: data.user, token: data.token })
     setAuthModalMode(null)
     return data.user

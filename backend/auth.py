@@ -139,19 +139,30 @@ def login_user(email: str, password: str) -> dict[str, object]:
             (clean_email,),
         ).fetchone()
 
-    if row is None:
-        raise PermissionError("Account not found. Please register first.")
+        if row is None:
+            raise PermissionError("Account not found. Please register first.")
 
-    if not row["password_hash"] or not row["salt"]:
-        raise PermissionError("Invalid account credentials.")
+        if not row["password_hash"] or not row["salt"]:
+            raise PermissionError("Invalid account credentials.")
 
-    candidate_hash = _hash_password(password, row["salt"])
-    if not hmac.compare_digest(candidate_hash, row["password_hash"]):
-        raise PermissionError("Invalid email or password.")
+        candidate_hash = _hash_password(password, row["salt"])
+        if not hmac.compare_digest(candidate_hash, row["password_hash"]):
+            raise PermissionError("Invalid email or password.")
+
+        has_data_row = conn.execute(
+            """
+            SELECT (
+                EXISTS(SELECT 1 FROM pdf_documents WHERE user_id = %s)
+                OR EXISTS(SELECT 1 FROM conversations WHERE user_id = %s)
+            ) AS has_data
+            """,
+            (row["id"], row["id"]),
+        ).fetchone()
 
     token = _create_token(row["id"], row["email"])
     return {
         "token": token,
+        "has_workspace_data": bool(has_data_row and has_data_row["has_data"]),
         "user": {
             "id": row["id"],
             "name": row["name"],

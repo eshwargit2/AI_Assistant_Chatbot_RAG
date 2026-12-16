@@ -16,18 +16,18 @@ import PdfLibraryPage from './pages/PdfLibraryPage'
 import PdfUploadPage from './pages/PdfUploadPage'
 
 const TITLES = {
-  '/': 'Pagewise — AI Document Studio',
-  '/dashboard': 'Pagewise — Dashboard',
-  '/upload': 'Pagewise — PDF Upload',
-  '/chat': 'Pagewise — Chat',
-  '/conversations': 'Pagewise — Conversations',
-  '/library': 'Pagewise — PDF Library',
+  '/': 'Home',
+  '/dashboard': 'Dashboard',
+  '/upload': 'PDF Upload',
+  '/chat': 'Chat',
+  '/conversations': 'Conversations',
+  '/library': 'PDF Library',
 }
 
 function TitleSync() {
   const { pathname } = useLocation()
   useEffect(() => {
-    document.title = TITLES[pathname] ?? 'Pagewise'
+    document.title = TITLES[pathname] ?? 'Home'
   }, [pathname])
   return null
 }

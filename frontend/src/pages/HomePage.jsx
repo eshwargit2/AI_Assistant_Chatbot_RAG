@@ -337,33 +337,6 @@ export default function HomePage() {
             <span>pagewise</span>
           </Link>
 
-          <nav
-            aria-label="Landing navigation"
-            className="hidden items-center gap-7 text-[13px] font-medium text-slate-600 md:flex dark:text-slate-400"
-          >
-            <Link
-              to="/dashboard"
-              onClick={(e) => handleWorkspaceNav(e, '/dashboard')}
-              className="no-underline transition hover:text-[#4338ca] dark:hover:text-indigo-400"
-            >
-              Dashboard
-            </Link>
-            <Link
-              to="/upload"
-              onClick={(e) => handleWorkspaceNav(e, '/upload')}
-              className="no-underline transition hover:text-[#4338ca] dark:hover:text-indigo-400"
-            >
-              PDF Upload
-            </Link>
-            <Link
-              to="/chat"
-              onClick={(e) => handleWorkspaceNav(e, '/chat')}
-              className="no-underline transition hover:text-[#4338ca] dark:hover:text-indigo-400"
-            >
-              Document Chat
-            </Link>
-          </nav>
-
           <div className="flex items-center gap-2">
             <button
               type="button"
