@@ -1,19 +1,24 @@
-# React + Vite
+# Pagewise frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Responsive React and Tailwind CSS frontend for a PDF document assistant.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```powershell
+cd "D:\Eshu\Trivent intern\Project\frontend"
+npm install
+npm run dev
+```
 
-## React Compiler
+Open the local URL printed by Vite. The home page is the default route; the
+Dashboard and Document chat are available from the page navigation.
 
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
+## Pages
 
-Note: This will impact Vite dev & build performances.
-You can also try [the experimental native React Compiler support in plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md#rust-react-compiler) by using `compiler: true` in the plugin options instead of using the Babel plugin.
+- **Home** (`#/home`): explains the document assistant and its RAG workflow.
+- **Dashboard** (`#/dashboard`): select PDF files and manage the local preview list.
+- **Document chat** (`#/chat`): enter questions and view the chat preview.
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+PDF selection and chat are frontend previews only. Files are not uploaded or
+indexed, and answers are not generated until the FastAPI document and question
+endpoints are connected.
