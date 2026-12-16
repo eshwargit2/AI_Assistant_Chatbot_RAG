@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import Icon from '../components/Icon'
 import { useWorkspace } from '../context/useWorkspace'
 
@@ -309,8 +309,19 @@ function HeroStudioPreview() {
 }
 
 export default function HomePage() {
-  const { theme, toggleTheme } = useWorkspace()
+  const { theme, toggleTheme, isAuthenticated, openAuthModal } = useWorkspace()
   const [activeCapability, setActiveCapability] = useState(null)
+  const navigate = useNavigate()
+
+  function handleWorkspaceNav(e, targetPath) {
+    if (!isAuthenticated) {
+      e.preventDefault()
+      openAuthModal('register')
+      return
+    }
+    e.preventDefault()
+    navigate(targetPath)
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-[#f8f9fc] text-[#11131c] dark:bg-[#090b10] dark:text-slate-100">
@@ -332,18 +343,21 @@ export default function HomePage() {
           >
             <Link
               to="/dashboard"
+              onClick={(e) => handleWorkspaceNav(e, '/dashboard')}
               className="no-underline transition hover:text-[#4338ca] dark:hover:text-indigo-400"
             >
               Dashboard
             </Link>
             <Link
               to="/upload"
+              onClick={(e) => handleWorkspaceNav(e, '/upload')}
               className="no-underline transition hover:text-[#4338ca] dark:hover:text-indigo-400"
             >
               PDF Upload
             </Link>
             <Link
               to="/chat"
+              onClick={(e) => handleWorkspaceNav(e, '/chat')}
               className="no-underline transition hover:text-[#4338ca] dark:hover:text-indigo-400"
             >
               Document Chat
@@ -370,13 +384,14 @@ export default function HomePage() {
               />
             </button>
 
-            <Link
-              to="/chat"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#4338ca] px-3.5 text-[13px] font-semibold text-white no-underline transition hover:bg-[#3730a3] dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            <button
+              type="button"
+              onClick={(e) => handleWorkspaceNav(e, '/chat')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#4338ca] px-3.5 text-[13px] font-semibold text-white transition hover:bg-[#3730a3] dark:bg-indigo-600 dark:hover:bg-indigo-500"
             >
               <span>Open Chat</span>
               <Icon name="arrowRight" size={14} />
-            </Link>
+            </button>
           </div>
         </div>
       </header>
@@ -409,13 +424,14 @@ export default function HomePage() {
                 </p>
 
                 <div className="mt-7 flex flex-wrap items-center gap-3">
-                  <Link
-                    to="/chat"
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#4338ca] px-5 text-sm font-semibold text-white no-underline shadow-sm shadow-indigo-950/15 transition hover:bg-[#3730a3] dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                  <button
+                    type="button"
+                    onClick={(e) => handleWorkspaceNav(e, '/chat')}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#4338ca] px-5 text-sm font-semibold text-white shadow-sm shadow-indigo-950/15 transition hover:bg-[#3730a3] dark:bg-indigo-600 dark:hover:bg-indigo-500"
                   >
                     <span>Start Document Chat</span>
                     <Icon name="arrowRight" size={16} />
-                  </Link>
+                  </button>
                 </div>
 
                 <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -624,13 +640,14 @@ export default function HomePage() {
                       Open a fresh workspace chat and start asking questions.
                     </p>
                   </div>
-                  <Link
-                    to="/chat"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#4338ca] px-3.5 text-xs font-semibold text-white no-underline transition hover:bg-[#3730a3] dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                  <button
+                    type="button"
+                    onClick={(e) => handleWorkspaceNav(e, '/chat')}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#4338ca] px-3.5 text-xs font-semibold text-white transition hover:bg-[#3730a3] dark:bg-indigo-600 dark:hover:bg-indigo-500"
                   >
                     <span>Open Chat</span>
                     <Icon name="arrowRight" size={13} />
-                  </Link>
+                  </button>
                 </div>
               </div>
             </div>

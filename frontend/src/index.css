@@ -98,3 +98,40 @@ html.dark .custom-scrollbar::-webkit-scrollbar-thumb {
 html.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #3d4561;
 }
+
+.auth-perspective {
+  perspective: 1200px;
+}
+
+.auth-flip-card {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.auth-flip-card.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.auth-flip-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.auth-flip-back {
+  transform: rotateY(180deg);
+}
+
+@keyframes loading-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.animate-loading-slide {
+  animation: loading-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}

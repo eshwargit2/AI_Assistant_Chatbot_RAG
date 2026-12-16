@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { getDocumentFileUrl } from '../api'
 import Icon from '../components/Icon'
 import { useWorkspace } from '../context/useWorkspace'
 
@@ -184,7 +185,9 @@ export default function PdfLibraryPage() {
         <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {filtered.map((doc) => {
             const isPrivate = doc.accessScope === 'conversation'
-            const liveUrl = previewUrls[doc.id]
+            const liveUrl =
+              previewUrls[doc.id] ??
+              (doc.hasFile ? getDocumentFileUrl(doc.id) : null)
 
             return (
               <article

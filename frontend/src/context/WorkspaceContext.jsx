@@ -1,10 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { askQuestion, deleteSession, uploadPdf } from '../api'
+import {
+  askQuestion,
+  clearDocumentsApi,
+  deleteConversationApi,
+  deleteDocumentApi,
+  deleteSession,
+  fetchWorkspace,
+  getDocumentFileUrl,
+  loginUser,
+  registerUser,
+  setAuthToken,
+  syncConversationApi,
+  updateDocumentScopeApi,
+  uploadPdf,
+} from '../api'
 import { WorkspaceContext } from './useWorkspace'
 
 const DOCS_KEY = 'pagewise.v2.documents'
 const CONVS_KEY = 'pagewise.v2.conversations'
 const ACTIVE_CONV_KEY = 'pagewise.v2.activeConversationId'
+const AUTH_KEY = 'pagewise.v2.auth'
 const THEME_KEY = 'pagewise.theme'
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -76,13 +91,32 @@ export function WorkspaceProvider({ children }) {
   const [pendingDelete, setPendingDelete] = useState(null)
   const [isAsking, setIsAsking] = useState(false)
   const [notice, setNotice] = useState(null)
+  const [authSession, setAuthSession] = useState(() => {
+    const saved = readJson(AUTH_KEY, null)
+    if (saved?.user && saved?.token) {
+      setAuthToken(saved.token)
+      return saved
+    }
+    setAuthToken('')
+    return null
+  })
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(() => {
+    const saved = readJson(AUTH_KEY, null)
+    return Boolean(saved?.user && saved?.token)
+  })
+  const [authModalMode, setAuthModalMode] = useState(null) // null | 'register' | 'login'
 
   const previewUrlsRef = useRef(previewUrls)
   const filesRef = useRef({})
+  const conversationsRef = useRef(conversations)
 
   useEffect(() => {
     previewUrlsRef.current = previewUrls
   }, [previewUrls])
+
+  useEffect(() => {
+    conversationsRef.current = conversations
+  }, [conversations])
 
   useEffect(() => {
     return () => {
@@ -103,6 +137,59 @@ export function WorkspaceProvider({ children }) {
 
   useEffect(() => writeJson(DOCS_KEY, documents), [documents])
   useEffect(() => writeJson(CONVS_KEY, conversations), [conversations])
+  useEffect(() => {
+    if (authSession?.token) {
+      setAuthToken(authSession.token)
+      writeJson(AUTH_KEY, authSession)
+    } else {
+      setAuthToken('')
+      try {
+        window.localStorage.removeItem(AUTH_KEY)
+      } catch {
+        // Ignore
+      }
+    }
+  }, [authSession])
+
+  useEffect(() => {
+    const token = authSession?.token
+    if (!token) return
+    let cancelled = false
+    setAuthToken(token)
+
+    Promise.all([
+      fetchWorkspace(),
+      new Promise((resolve) => setTimeout(resolve, 650)),
+    ])
+      .then(([data]) => {
+        if (cancelled) return
+        if (Array.isArray(data?.documents)) {
+          setDocuments(data.documents)
+        }
+        if (Array.isArray(data?.conversations)) {
+          setConversations(data.conversations)
+          setActiveConversationId((prevId) => {
+            const exists = data.conversations.some((c) => c.id === prevId)
+            return exists ? prevId : (data.conversations[0]?.id ?? makeId())
+          })
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return
+        if (err?.status === 401) {
+          setAuthSession(null)
+          setDocuments([])
+          setConversations([])
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsWorkspaceLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [authSession?.token])
 
   const activeConversation = useMemo(() => {
     const existing = conversations.find((c) => c.id === activeConversationId)
@@ -132,6 +219,10 @@ export function WorkspaceProvider({ children }) {
       }
       if (event.key === ACTIVE_CONV_KEY) {
         setActiveConversationId(readJson(ACTIVE_CONV_KEY, null))
+      }
+      if (event.key === AUTH_KEY) {
+        const next = readJson(AUTH_KEY, null)
+        setAuthSession(next?.user && next?.token ? next : null)
       }
       if (event.key === THEME_KEY && (event.newValue === 'dark' || event.newValue === 'light')) {
         setTheme(event.newValue)
@@ -166,7 +257,9 @@ export function WorkspaceProvider({ children }) {
       accessibleDocuments.find((d) => d.id === selectedPdfId) ??
       accessibleDocuments[0] ??
       null
-    return doc ? { ...doc, previewUrl: previewUrls[doc.id] ?? null } : null
+    if (!doc) return null
+    const fallbackUrl = doc.hasFile ? getDocumentFileUrl(doc.id) : null
+    return { ...doc, previewUrl: previewUrls[doc.id] ?? fallbackUrl }
   }, [accessibleDocuments, selectedPdfId, previewUrls])
 
   const stageUpload = useCallback(
@@ -225,6 +318,7 @@ export function WorkspaceProvider({ children }) {
           setConversations((prev) => [created, ...prev])
           setActiveConversationId(created.id)
           scopedConvId = created.id
+          syncConversationApi(created).catch(() => {})
         } else {
           scopedConvId = targetConversationId
           setActiveConversationId(targetConversationId)
@@ -280,7 +374,12 @@ export function WorkspaceProvider({ children }) {
       })
 
       const results = await Promise.allSettled(
-        items.map((item) => uploadPdf(item.id, item.file)),
+        items.map((item) =>
+          uploadPdf(item.id, item.file, {
+            accessScope,
+            conversationId: scopedConvId,
+          }),
+        ),
       )
 
       const outcomes = new Map()
@@ -294,6 +393,7 @@ export function WorkspaceProvider({ children }) {
             status: 'ready',
             pages: res.value.pages,
             thumbnail: res.value.thumbnail ?? null,
+            hasFile: true,
             error: null,
           })
         } else {
@@ -376,7 +476,11 @@ export function WorkspaceProvider({ children }) {
       detail: 'Extracting & embedding text...',
     })
     try {
-      const data = await uploadPdf(docId, file)
+      const targetDoc = documents.find((d) => d.id === docId)
+      const data = await uploadPdf(docId, file, {
+        accessScope: targetDoc?.accessScope ?? 'all',
+        conversationId: targetDoc?.conversationId ?? null,
+      })
       setDocuments((prev) =>
         prev.map((d) =>
           d.id === docId
@@ -385,6 +489,7 @@ export function WorkspaceProvider({ children }) {
                 status: 'ready',
                 pages: data.pages,
                 thumbnail: data.thumbnail ?? d.thumbnail ?? null,
+                hasFile: true,
                 error: null,
               }
             : d,
@@ -423,7 +528,7 @@ export function WorkspaceProvider({ children }) {
       })
       setNotice({ message: msg, tone: 'warning' })
     }
-  }, [])
+  }, [documents])
 
   const toggleDocumentScope = useCallback(
     (docId) => {
@@ -440,20 +545,25 @@ export function WorkspaceProvider({ children }) {
     (targetConversationId) => {
       if (!pendingScopeChange) return
       const { doc, nextScope } = pendingScopeChange
+      const nextConversationId =
+        nextScope === 'conversation'
+          ? targetConversationId || activeConversation?.id || null
+          : null
       setDocuments((prev) =>
         prev.map((item) => {
           if (item.id !== doc.id) return item
           return {
             ...item,
             accessScope: nextScope,
-            conversationId:
-              nextScope === 'conversation'
-                ? targetConversationId || activeConversation?.id || null
-                : null,
+            conversationId: nextConversationId,
           }
         }),
       )
       setPendingScopeChange(null)
+      updateDocumentScopeApi(doc.id, {
+        accessScope: nextScope,
+        conversationId: nextConversationId,
+      }).catch(() => {})
     },
     [pendingScopeChange, activeConversation],
   )
@@ -482,7 +592,6 @@ export function WorkspaceProvider({ children }) {
     if (pendingDelete.type === 'all') {
       documents.forEach((d) => {
         delete filesRef.current[d.id]
-        deleteSession(d.id)
       })
       Object.values(previewUrlsRef.current).forEach((u) =>
         URL.revokeObjectURL(u),
@@ -491,12 +600,14 @@ export function WorkspaceProvider({ children }) {
       setDocuments([])
       setSelectedPdfId(null)
       setPendingDelete(null)
+      clearDocumentsApi().catch(() => {})
       return
     }
 
     const docId = pendingDelete.doc.id
     delete filesRef.current[docId]
     deleteSession(docId)
+    deleteDocumentApi(docId).catch(() => {})
     setPreviewUrls((prev) => {
       if (prev[docId]) URL.revokeObjectURL(prev[docId])
       const copy = { ...prev }
@@ -531,7 +642,6 @@ export function WorkspaceProvider({ children }) {
       documents.forEach((d) => {
         if (d.accessScope === 'conversation' && d.conversationId === convId) {
           delete filesRef.current[d.id]
-          deleteSession(d.id)
         }
       })
       setDocuments((prev) =>
@@ -546,6 +656,7 @@ export function WorkspaceProvider({ children }) {
         }
         return rest
       })
+      deleteConversationApi(convId).catch(() => {})
     },
     [activeConversation, documents],
   )
@@ -583,37 +694,43 @@ export function WorkspaceProvider({ children }) {
           citations: data.source_citations ?? [],
           createdAt: Date.now(),
         }
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === convId
-              ? { ...c, updatedAt: Date.now(), messages: [...c.messages, aiMsg] }
-              : c,
-          ),
-        )
+        const existingConv = conversationsRef.current.find((c) => c.id === convId)
+        if (existingConv) {
+          const updatedConv = {
+            ...existingConv,
+            updatedAt: Date.now(),
+            messages: [...existingConv.messages, aiMsg],
+          }
+          setConversations((prev) =>
+            prev.map((c) => (c.id === convId ? updatedConv : c)),
+          )
+          syncConversationApi(updatedConv).catch(() => {})
+        }
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Unable to answer right now.'
         setNotice({ message: msg, tone: 'warning' })
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === convId
-              ? {
-                  ...c,
-                  updatedAt: Date.now(),
-                  messages: [
-                    ...c.messages,
-                    {
-                      id: makeId(),
-                      role: 'assistant',
-                      content: msg,
-                      isError: true,
-                      createdAt: Date.now(),
-                    },
-                  ],
-                }
-              : c,
-          ),
-        )
+        const existingConv = conversationsRef.current.find((c) => c.id === convId)
+        if (existingConv) {
+          const errConv = {
+            ...existingConv,
+            updatedAt: Date.now(),
+            messages: [
+              ...existingConv.messages,
+              {
+                id: makeId(),
+                role: 'assistant',
+                content: msg,
+                isError: true,
+                createdAt: Date.now(),
+              },
+            ],
+          }
+          setConversations((prev) =>
+            prev.map((c) => (c.id === convId ? errConv : c)),
+          )
+          syncConversationApi(errConv).catch(() => {})
+        }
       } finally {
         setIsAsking(false)
       }
@@ -644,37 +761,34 @@ export function WorkspaceProvider({ children }) {
         createdAt: now,
       }
 
-      setConversations((prev) => {
-        const exists = prev.some((c) => c.id === convId)
-        const autoTitle =
-          text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text
-
-        if (!exists) {
-          return [
-            {
-              id: convId,
-              title: autoTitle,
-              createdAt: now,
-              updatedAt: now,
-              messages: [userMsg],
-            },
-            ...prev,
-          ]
-        }
-
-        return prev.map((c) => {
-          if (c.id !== convId) return c
-          return {
-            ...c,
+      const autoTitle =
+        text.length > 42 ? `${text.slice(0, 40).trimEnd()}…` : text
+      const existingConv = conversationsRef.current.find((c) => c.id === convId)
+      const nextConv = existingConv
+        ? {
+            ...existingConv,
             title:
-              c.messages.length === 0 && c.title === 'New conversation'
+              existingConv.messages.length === 0 &&
+              existingConv.title === 'New conversation'
                 ? autoTitle
-                : c.title,
+                : existingConv.title,
             updatedAt: now,
-            messages: [...c.messages, userMsg],
+            messages: [...existingConv.messages, userMsg],
           }
-        })
-      })
+        : {
+            id: convId,
+            title: autoTitle,
+            createdAt: now,
+            updatedAt: now,
+            messages: [userMsg],
+          }
+
+      conversationsRef.current = existingConv
+        ? conversationsRef.current.map((c) => (c.id === convId ? nextConv : c))
+        : [nextConv, ...conversationsRef.current]
+
+      setConversations(conversationsRef.current)
+      syncConversationApi(nextConv).catch(() => {})
 
       await fetchAndAppendAnswer(convId, text)
     },
@@ -705,26 +819,30 @@ export function WorkspaceProvider({ children }) {
       if (msgIndex === -1) return
 
       const now = Date.now()
-      setConversations((prev) =>
-        prev.map((c) => {
-          if (c.id !== convId) return c
-          const updated = c.messages.slice(0, msgIndex + 1).map((m, idx) =>
-            idx === msgIndex ? { ...m, content: trimmed, editedAt: now } : m,
-          )
-          const nextTitle =
-            msgIndex === 0
-              ? trimmed.length > 42
-                ? `${trimmed.slice(0, 40).trimEnd()}…`
-                : trimmed
-              : c.title
-          return {
-            ...c,
-            title: nextTitle,
-            updatedAt: now,
-            messages: updated,
-          }
-        }),
+      const targetConv = conversationsRef.current.find((c) => c.id === convId)
+      if (!targetConv) return
+      const updated = targetConv.messages
+        .slice(0, msgIndex + 1)
+        .map((m, idx) =>
+          idx === msgIndex ? { ...m, content: trimmed, editedAt: now } : m,
+        )
+      const nextTitle =
+        msgIndex === 0
+          ? trimmed.length > 42
+            ? `${trimmed.slice(0, 40).trimEnd()}…`
+            : trimmed
+          : targetConv.title
+      const nextConv = {
+        ...targetConv,
+        title: nextTitle,
+        updatedAt: now,
+        messages: updated,
+      }
+      conversationsRef.current = conversationsRef.current.map((c) =>
+        c.id === convId ? nextConv : c,
       )
+      setConversations(conversationsRef.current)
+      syncConversationApi(nextConv).catch(() => {})
 
       await fetchAndAppendAnswer(convId, trimmed)
     },
@@ -766,18 +884,18 @@ export function WorkspaceProvider({ children }) {
 
       const promptText = msgs[userIdx].content
       const now = Date.now()
-
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === convId
-            ? {
-                ...c,
-                updatedAt: now,
-                messages: c.messages.slice(0, userIdx + 1),
-              }
-            : c,
-        ),
+      const targetConv = conversationsRef.current.find((c) => c.id === convId)
+      if (!targetConv) return
+      const nextConv = {
+        ...targetConv,
+        updatedAt: now,
+        messages: targetConv.messages.slice(0, userIdx + 1),
+      }
+      conversationsRef.current = conversationsRef.current.map((c) =>
+        c.id === convId ? nextConv : c,
       )
+      setConversations(conversationsRef.current)
+      syncConversationApi(nextConv).catch(() => {})
 
       await fetchAndAppendAnswer(convId, promptText)
     },
@@ -788,24 +906,77 @@ export function WorkspaceProvider({ children }) {
     (messageId) => {
       const convId = activeConversation?.id
       if (!convId || activeConversation?.isDraft) return
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === convId
-            ? {
-                ...c,
-                updatedAt: Date.now(),
-                messages: c.messages.filter((m) => m.id !== messageId),
-              }
-            : c,
-        ),
+      const targetConv = conversationsRef.current.find((c) => c.id === convId)
+      if (!targetConv) return
+      const nextConv = {
+        ...targetConv,
+        updatedAt: Date.now(),
+        messages: targetConv.messages.filter((m) => m.id !== messageId),
+      }
+      conversationsRef.current = conversationsRef.current.map((c) =>
+        c.id === convId ? nextConv : c,
       )
+      setConversations(conversationsRef.current)
+      syncConversationApi(nextConv).catch(() => {})
     },
     [activeConversation],
   )
 
+  const openAuthModal = useCallback((mode = 'register') => {
+    setAuthModalMode(mode)
+  }, [])
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalMode(null)
+  }, [])
+
+  const registerAccount = useCallback(async ({ name, email, password }) => {
+    return registerUser({ name, email, password })
+  }, [])
+
+  const loginAccount = useCallback(async ({ email, password }) => {
+    const data = await loginUser({ email, password })
+    setAuthToken(data.token)
+    setIsWorkspaceLoading(true)
+    setAuthSession({ user: data.user, token: data.token })
+    setAuthModalMode(null)
+    return data.user
+  }, [])
+
+  const logoutAccount = useCallback(() => {
+    setAuthToken('')
+    setIsWorkspaceLoading(false)
+    setAuthSession(null)
+    Object.values(previewUrlsRef.current).forEach((u) => URL.revokeObjectURL(u))
+    filesRef.current = {}
+    setPreviewUrls({})
+    setDocuments([])
+    setConversations([])
+    setActiveConversationId(makeId())
+    setSelectedPdfId(null)
+    setNotice(null)
+    try {
+      window.localStorage.removeItem(DOCS_KEY)
+      window.localStorage.removeItem(CONVS_KEY)
+      window.localStorage.removeItem(ACTIVE_CONV_KEY)
+      window.localStorage.removeItem(AUTH_KEY)
+    } catch {
+      // Ignore
+    }
+  }, [])
+
   const value = {
     theme,
     toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+    currentUser: authSession?.user ?? null,
+    isAuthenticated: Boolean(authSession?.user && authSession?.token),
+    isWorkspaceLoading,
+    authModalMode,
+    openAuthModal,
+    closeAuthModal,
+    registerAccount,
+    loginAccount,
+    logoutAccount,
     documents,
     conversations,
     activeConversation,
