@@ -392,9 +392,10 @@ def _query_user_conversations(
             "title": conv["title"],
             "createdAt": int(conv["created_at"]),
             "updatedAt": int(conv["updated_at"]),
-            "messages": messages_by_conv.get(conv["id"], []),
+            "messages": messages_by_conv[conv["id"]],
         }
         for conv in conv_rows
+        if messages_by_conv.get(conv["id"])
     ]
 
 
@@ -433,6 +434,14 @@ def sync_user_conversation(
                 status_code=403,
                 detail="You do not have access to modify this conversation.",
             )
+
+        if not messages:
+            conn.execute(
+                "DELETE FROM conversations WHERE id = %s AND user_id = %s",
+                (conv_id, user_id),
+            )
+            conn.commit()
+            return
 
         conn.execute(
             """

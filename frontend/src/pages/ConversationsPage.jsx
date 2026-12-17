@@ -100,7 +100,7 @@ export default function ConversationsPage() {
           </p>
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-3.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
           {filtered.map((conv) => {
             const isActive = conv.id === activeConversationId
             const lastMsg = conv.messages[conv.messages.length - 1]
@@ -112,7 +112,7 @@ export default function ConversationsPage() {
             return (
               <article
                 key={conv.id}
-                className={`group flex flex-col rounded-2xl border bg-white p-5 shadow-2xs transition hover:border-indigo-300 dark:bg-[#111420] dark:hover:border-indigo-500/50 ${
+                className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white p-4 shadow-2xs transition hover:border-indigo-300 sm:p-5 dark:bg-[#111420] dark:hover:border-indigo-500/50 ${
                   isActive
                     ? 'border-[#4338ca] ring-1 ring-[#4338ca]/20 dark:border-indigo-400'
                     : 'border-slate-200 dark:border-slate-800'
@@ -147,7 +147,7 @@ export default function ConversationsPage() {
                   </button>
                 </div>
 
-                <p className="mb-0 mt-2 line-clamp-2 flex-1 text-xs leading-relaxed text-[#52586b] dark:text-slate-400">
+                <p className="mb-0 mt-2 line-clamp-2 flex-1 break-words text-xs leading-relaxed text-[#52586b] dark:text-slate-400">
                   {lastMsg
                     ? lastMsg.content
                     : 'No messages yet — open to start asking questions.'}

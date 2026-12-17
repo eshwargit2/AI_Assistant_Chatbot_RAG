@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   askQuestion,
   clearDocumentsApi,
@@ -47,11 +48,6 @@ function writeJson(key, value) {
   }
 }
 
-function newConversation(title = 'New conversation') {
-  const now = Date.now()
-  return { id: makeId(), title, createdAt: now, updatedAt: now, messages: [] }
-}
-
 function getInitialTheme() {
   try {
     const saved = window.localStorage.getItem(THEME_KEY)
@@ -66,6 +62,8 @@ function getInitialTheme() {
 }
 
 export function WorkspaceProvider({ children }) {
+  const navigate = useNavigate()
+  const location = useLocation()
   const [theme, setTheme] = useState(getInitialTheme)
   const [documents, setDocuments] = useState(() => {
     const saved = readJson(DOCS_KEY, [])
@@ -172,8 +170,13 @@ export function WorkspaceProvider({ children }) {
         if (Array.isArray(data?.conversations)) {
           setConversations(data.conversations)
           setActiveConversationId((prevId) => {
-            const exists = data.conversations.some((c) => c.id === prevId)
-            return exists ? prevId : (data.conversations[0]?.id ?? makeId())
+            const hasConv = data.conversations.some((c) => c.id === prevId)
+            const hasDocConv =
+              Array.isArray(data?.documents) &&
+              data.documents.some((d) => d.conversationId === prevId)
+            return hasConv || hasDocConv
+              ? prevId
+              : (data.conversations[0]?.id ?? makeId())
           })
         }
       })
@@ -313,17 +316,10 @@ export function WorkspaceProvider({ children }) {
 
       if (accessScope === 'conversation') {
         if (!targetConversationId || targetConversationId === '__new__') {
-          const baseTitle =
-            items[0].name.replace(/\.pdf$/i, '').trim() || 'New conversation'
-          const title =
-            baseTitle.length > 42
-              ? `${baseTitle.slice(0, 40).trimEnd()}…`
-              : baseTitle
-          const created = newConversation(title)
-          setConversations((prev) => [created, ...prev])
-          setActiveConversationId(created.id)
-          scopedConvId = created.id
-          await syncConversationApi(created).catch(() => {})
+          scopedConvId = activeConversation?.isDraft
+            ? activeConversation.id
+            : makeId()
+          setActiveConversationId(scopedConvId)
         } else {
           scopedConvId = targetConversationId
           setActiveConversationId(targetConversationId)
@@ -356,6 +352,7 @@ export function WorkspaceProvider({ children }) {
           : `${items[0].name} (+${items.length - 1} more)`
       const runId = makeId()
 
+      // Close scope modal and open Indexing Queue immediately before network calls
       setPreviewUrls((prev) => ({ ...prev, ...nextUrls }))
       setDocuments((prev) => [...prev, ...newDocs])
       setSelectedPdfId(newDocs[0].id)
@@ -451,8 +448,16 @@ export function WorkspaceProvider({ children }) {
           tone: 'warning',
         })
       }
+
+      if (ok > 0 && location.pathname !== '/chat') {
+        navigate(
+          scopedConvId
+            ? `/chat?conversation=${encodeURIComponent(scopedConvId)}`
+            : '/chat',
+        )
+      }
     },
-    [pendingUpload],
+    [pendingUpload, activeConversation, location.pathname, navigate],
   )
 
   const retryIndexDocument = useCallback(async (docId) => {
@@ -594,6 +599,45 @@ export function WorkspaceProvider({ children }) {
   const confirmDeleteDocument = useCallback(() => {
     if (!pendingDelete) return
 
+    if (pendingDelete.type === 'conversation') {
+      const convId = pendingDelete.conv.id
+      const removedPdfIds = new Set()
+      documents.forEach((d) => {
+        if (d.accessScope === 'conversation' && d.conversationId === convId) {
+          removedPdfIds.add(d.id)
+          delete filesRef.current[d.id]
+        }
+      })
+      if (removedPdfIds.size > 0) {
+        setPreviewUrls((prev) => {
+          const copy = { ...prev }
+          removedPdfIds.forEach((id) => {
+            if (copy[id]) {
+              URL.revokeObjectURL(copy[id])
+              delete copy[id]
+            }
+          })
+          return copy
+        })
+      }
+      setDocuments((prev) =>
+        prev.filter(
+          (d) =>
+            !(d.accessScope === 'conversation' && d.conversationId === convId),
+        ),
+      )
+      setConversations((prev) => {
+        const rest = prev.filter((c) => c.id !== convId)
+        if (activeConversation?.id === convId) {
+          setActiveConversationId(rest[0]?.id ?? makeId())
+        }
+        return rest
+      })
+      setPendingDelete(null)
+      deleteConversationApi(convId).catch(() => {})
+      return
+    }
+
     if (pendingDelete.type === 'all') {
       documents.forEach((d) => {
         delete filesRef.current[d.id]
@@ -621,7 +665,7 @@ export function WorkspaceProvider({ children }) {
     })
     setDocuments((prev) => prev.filter((d) => d.id !== docId))
     setPendingDelete(null)
-  }, [pendingDelete, documents])
+  }, [pendingDelete, documents, activeConversation])
 
   const cancelDeleteDocument = useCallback(() => {
     setPendingDelete(null)
@@ -644,26 +688,14 @@ export function WorkspaceProvider({ children }) {
 
   const deleteConversation = useCallback(
     (convId) => {
-      documents.forEach((d) => {
-        if (d.accessScope === 'conversation' && d.conversationId === convId) {
-          delete filesRef.current[d.id]
-        }
-      })
-      setDocuments((prev) =>
-        prev.filter(
-          (d) => !(d.accessScope === 'conversation' && d.conversationId === convId),
-        ),
-      )
-      setConversations((prev) => {
-        const rest = prev.filter((c) => c.id !== convId)
-        if (activeConversation?.id === convId) {
-          setActiveConversationId(rest[0]?.id ?? makeId())
-        }
-        return rest
-      })
-      deleteConversationApi(convId).catch(() => {})
+      const target = conversations.find((c) => c.id === convId)
+      if (!target) return
+      const privateCount = documents.filter(
+        (d) => d.accessScope === 'conversation' && d.conversationId === convId,
+      ).length
+      setPendingDelete({ type: 'conversation', conv: target, privateCount })
     },
-    [activeConversation, documents],
+    [conversations, documents],
   )
 
   const fetchAndAppendAnswer = useCallback(
@@ -913,10 +945,19 @@ export function WorkspaceProvider({ children }) {
       if (!convId || activeConversation?.isDraft) return
       const targetConv = conversationsRef.current.find((c) => c.id === convId)
       if (!targetConv) return
+      const nextMessages = targetConv.messages.filter((m) => m.id !== messageId)
+      if (nextMessages.length === 0) {
+        conversationsRef.current = conversationsRef.current.filter(
+          (c) => c.id !== convId,
+        )
+        setConversations(conversationsRef.current)
+        syncConversationApi({ ...targetConv, messages: [] }).catch(() => {})
+        return
+      }
       const nextConv = {
         ...targetConv,
         updatedAt: Date.now(),
-        messages: targetConv.messages.filter((m) => m.id !== messageId),
+        messages: nextMessages,
       }
       conversationsRef.current = conversationsRef.current.map((c) =>
         c.id === convId ? nextConv : c,

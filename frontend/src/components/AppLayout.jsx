@@ -296,7 +296,7 @@ export default function AppLayout() {
           className={`min-h-0 flex-1 ${
             isChatRoute
               ? 'flex flex-col overflow-hidden pb-16 md:pb-0'
-              : 'overflow-y-auto px-4 pb-24 pt-6 sm:px-6 lg:px-8 md:pb-10 custom-scrollbar'
+              : 'overflow-x-hidden overflow-y-auto px-3.5 pb-24 pt-5 sm:px-6 sm:pt-6 lg:px-8 md:pb-10 custom-scrollbar'
           }`}
         >
           <Outlet />

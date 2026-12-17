@@ -17,6 +17,7 @@ function formatSize(bytes) {
 export default function ChatPage() {
   const {
     conversations,
+    documents,
     activeConversation,
     activeConversationId,
     setActiveConversationId,
@@ -60,12 +61,13 @@ export default function ChatPage() {
     if (
       urlConvId &&
       urlConvId !== syncedUrlConvRef.current &&
-      conversations.some((c) => c.id === urlConvId)
+      (conversations.some((c) => c.id === urlConvId) ||
+        documents.some((d) => d.conversationId === urlConvId))
     ) {
       syncedUrlConvRef.current = urlConvId
       setActiveConversationId(urlConvId)
     }
-  }, [urlConvId, conversations, setActiveConversationId])
+  }, [urlConvId, conversations, documents, setActiveConversationId])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -146,8 +148,8 @@ export default function ChatPage() {
       />
 
       {/* Chat Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-4 py-2 dark:border-slate-800 dark:bg-[#0d1019]">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-3 py-2 sm:px-4 dark:border-slate-800 dark:bg-[#0d1019]">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial sm:gap-2">
           <select
             aria-label="Select conversation"
             value={activeConversationId ?? ''}
@@ -155,7 +157,7 @@ export default function ChatPage() {
               setActiveConversationId(e.target.value)
               setSearchParams({ conversation: e.target.value })
             }}
-            className="h-8 max-w-[220px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#11131c] focus:border-[#4338ca] focus:outline-none dark:border-slate-700 dark:bg-[#161a29] dark:text-white"
+            className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-[#11131c] focus:border-[#4338ca] focus:outline-none sm:flex-initial sm:max-w-[220px] sm:px-2.5 dark:border-slate-700 dark:bg-[#161a29] dark:text-white"
           >
             {activeConversation?.isDraft && (
               <option value={activeConversation.id}>New conversation</option>
@@ -290,7 +292,7 @@ export default function ChatPage() {
               </div>
             )}
 
-            <div className="custom-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div className="custom-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
               {!messages.length ? (
                 <div className="flex flex-1 flex-col items-center justify-center px-5 py-8 text-center">
                   <span className="mb-4 grid size-14 place-items-center rounded-2xl bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/15 dark:text-indigo-300">
@@ -358,7 +360,7 @@ export default function ChatPage() {
                         )}
 
                         <div
-                          className={`flex max-w-[85%] flex-col ${
+                          className={`flex min-w-0 max-w-[85%] flex-col ${
                             isUser ? 'items-end' : 'items-start'
                           } ${isEditing ? 'w-full max-w-xl' : ''}`}
                         >
@@ -414,7 +416,7 @@ export default function ChatPage() {
                             </div>
                           ) : (
                             <div
-                              className={`rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed ${
+                              className={`max-w-full overflow-hidden rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed sm:px-4 sm:py-3 ${
                                 isUser
                                   ? 'rounded-br-sm bg-[#4338ca] text-white dark:bg-indigo-600'
                                   : msg.isError
@@ -422,7 +424,7 @@ export default function ChatPage() {
                                     : 'rounded-tl-sm border border-slate-200 bg-[#f8f9fc] text-[#11131c] dark:border-slate-800 dark:bg-[#161a29] dark:text-slate-100'
                               }`}
                             >
-                              <p className="m-0 whitespace-pre-wrap">
+                              <p className="m-0 whitespace-pre-wrap break-words">
                                 {msg.content}
                               </p>
 
@@ -650,7 +652,7 @@ export default function ChatPage() {
                 ? { '--pdf-pane-w': `${pdfWidth}%` }
                 : undefined
             }
-            className={`min-h-0 flex-col border-slate-200 bg-[#f8f9fc] lg:border-l dark:border-slate-800 dark:bg-[#090b10] ${
+            className={`min-h-0 min-w-0 flex-col overflow-hidden border-slate-200 bg-[#f8f9fc] lg:border-l dark:border-slate-800 dark:bg-[#090b10] ${
               showMobilePdf ? 'flex w-full' : 'hidden'
             } ${
               isPdfMax
@@ -714,7 +716,7 @@ export default function ChatPage() {
                   return (
                     <div
                       key={doc.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${
+                      className={`flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 py-2 ${
                         isSelected
                           ? 'border-[#4338ca] bg-indigo-50/60 dark:border-indigo-400 dark:bg-indigo-500/15'
                           : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-[#111420]'

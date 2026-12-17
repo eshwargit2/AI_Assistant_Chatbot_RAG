@@ -18,12 +18,13 @@ export default function ConfirmDeleteModal() {
   if (!pendingDelete) return null
 
   const isAll = pendingDelete.type === 'all'
+  const isConversation = pendingDelete.type === 'conversation'
 
   return (
     <div
       role="alertdialog"
       aria-modal="true"
-      aria-labelledby="delete-pdf-title"
+      aria-labelledby="delete-confirm-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
       onClick={cancelDeleteDocument}
     >
@@ -37,13 +38,28 @@ export default function ConfirmDeleteModal() {
           </span>
           <div className="min-w-0 flex-1">
             <h2
-              id="delete-pdf-title"
+              id="delete-confirm-title"
               className="m-0 text-sm font-semibold text-[#11131c] dark:text-white"
             >
-              {isAll ? 'Delete all PDFs?' : 'Delete PDF?'}
+              {isConversation
+                ? 'Delete conversation?'
+                : isAll
+                  ? 'Delete all PDFs?'
+                  : 'Delete PDF?'}
             </h2>
             <p className="mb-0 mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              {isAll ? (
+              {isConversation ? (
+                <>
+                  <strong className="font-medium text-[#11131c] dark:text-slate-200">
+                    {pendingDelete.conv.title}
+                  </strong>{' '}
+                  and its messages
+                  {pendingDelete.privateCount > 0
+                    ? ` (including ${pendingDelete.privateCount} private PDF${pendingDelete.privateCount === 1 ? '' : 's'})`
+                    : ''}{' '}
+                  will be permanently deleted.
+                </>
+              ) : isAll ? (
                 <>
                   All {pendingDelete.count} PDFs will be permanently removed
                   from your workspace.
