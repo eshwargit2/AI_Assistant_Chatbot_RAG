@@ -1,21 +1,20 @@
-"""PDF extraction, chunking, hybrid retrieval, and LangGraph RAG pipeline."""
+"""PDF extraction, chunking, Supabase pgvector retrieval, and LangGraph RAG pipeline."""
 
 import base64
 import re
-import uuid
-from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 import pymupdf
 from fastapi import HTTPException
-from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.graph import END, START, StateGraph
 
 try:
+    from backend import db
     from backend.llm import generate_answer, get_embeddings
 except ImportError:
+    import db
     from llm import generate_answer, get_embeddings
 
 CHUNK_SIZE = 800
@@ -36,30 +35,17 @@ SUMMARY_KEYWORDS = {
 }
 
 
-@dataclass
-class PDFSession:
-    """Holds an indexed PDF vector store, raw chunks, and metadata."""
-
-    vector_db: Chroma
-    pdf_name: str
-    page_count: int
-    chunk_count: int
-    chunks: list[Document] = field(default_factory=list)
-
-
 class RagState(TypedDict, total=False):
     """Shared state passed through the LangGraph RAG workflow."""
 
-    session_ids: list[uuid.UUID]
+    user_id: str
+    doc_ids: list[str]
     question: str
     documents: list[Document]
     fallback_filename: str
     answer: str
     sources: list[int]
     source_citations: list[dict[str, object]]
-
-
-pdf_sessions: dict[uuid.UUID, PDFSession] = {}
 
 
 def _clean_page_text(text: str) -> str:
@@ -121,12 +107,11 @@ def split_documents(documents: list[Document]) -> list[Document]:
     return chunks
 
 
-def index_pdf(
-    session_id: uuid.UUID,
+def process_and_embed_pdf(
     pdf_bytes: bytes,
     filename: str,
 ) -> dict[str, object]:
-    """Extract, chunk, embed, and store a PDF under the given session ID."""
+    """Extract PDF text once, split chunks, and generate Gemini embeddings."""
     documents, thumbnail = load_pdf(pdf_bytes, filename)
     if not documents:
         raise HTTPException(
@@ -135,12 +120,9 @@ def index_pdf(
         )
 
     chunks = split_documents(documents)
+    texts = [chunk.page_content for chunk in chunks]
     try:
-        vector_db = Chroma.from_documents(
-            documents=chunks,
-            embedding=get_embeddings(),
-            collection_name=f"document_{uuid.uuid4().hex}",
-        )
+        vectors = get_embeddings().embed_documents(texts)
     except HTTPException:
         raise
     except Exception as error:
@@ -149,29 +131,38 @@ def index_pdf(
             detail=f"PDF embedding failed: {error}",
         ) from error
 
-    pdf_sessions[session_id] = PDFSession(
-        vector_db=vector_db,
-        pdf_name=filename,
-        page_count=len(documents),
-        chunk_count=len(chunks),
-        chunks=chunks,
-    )
+    if len(vectors) != len(chunks):
+        raise HTTPException(
+            status_code=502,
+            detail="Embedding provider returned a mismatched chunk count.",
+        )
+
+    embedded_chunks = []
+    for idx, (chunk, vector) in enumerate(zip(chunks, vectors)):
+        if len(vector) != db.EMBEDDING_DIMENSION:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Unexpected embedding dimension {len(vector)}; "
+                    f"expected {db.EMBEDDING_DIMENSION}."
+                ),
+            )
+        embedded_chunks.append(
+            {
+                "chunk_index": idx,
+                "page_number": int(chunk.metadata.get("page", 0)),
+                "chunk_text": chunk.page_content,
+                "embedding": vector,
+            }
+        )
+
     return {
         "filename": filename,
         "pages": len(documents),
-        "chunks": len(chunks),
+        "chunks": len(embedded_chunks),
         "thumbnail": thumbnail,
+        "embedded_chunks": embedded_chunks,
     }
-
-
-def has_pdf_session(session_id: uuid.UUID) -> bool:
-    """Return True when an indexed vector session is active in memory."""
-    return session_id in pdf_sessions
-
-
-def delete_pdf_session(session_id: uuid.UUID) -> bool:
-    """Remove an indexed PDF session if present."""
-    return pdf_sessions.pop(session_id, None) is not None
 
 
 def _extract_query_terms(question: str) -> list[str]:
@@ -195,75 +186,82 @@ def _is_broad_summary_query(question: str) -> bool:
     return any(keyword in q_lower for keyword in SUMMARY_KEYWORDS)
 
 
-def _fetch_session_candidates(
-    session: PDFSession,
-    question: str,
-    fetch_k: int,
-) -> list[tuple[Document, float]]:
-    """Fetch semantic candidates from Chroma, falling back to basic retriever if mocked."""
-    limit = min(fetch_k, max(1, session.chunk_count))
-    search_fn = getattr(session.vector_db, "similarity_search_with_score", None)
-    if callable(search_fn):
-        raw_results = search_fn(question, k=limit)
-        if (
-            isinstance(raw_results, list)
-            and raw_results
-            and isinstance(raw_results[0], tuple)
-            and len(raw_results[0]) == 2
-        ):
-            scored: list[tuple[Document, float]] = []
-            for doc, distance in raw_results:
-                semantic = 1.0 / (1.0 + max(0.0, float(distance)))
-                scored.append((doc, semantic))
-            return scored
-
-    docs = session.vector_db.as_retriever(
-        search_kwargs={"k": limit}
-    ).invoke(question)
-    return [
-        (doc, 1.0 - (idx * 0.05))
-        for idx, doc in enumerate(docs)
-    ]
+def _row_to_document(row: dict[str, object]) -> Document:
+    return Document(
+        page_content=str(row["chunk_text"]),
+        metadata={
+            "source": str(row["pdf_name"]),
+            "page": int(row["page_number"]),
+            "chunk_index": int(row["chunk_index"]),
+            "pdf_document_id": str(row["pdf_document_id"]),
+        },
+    )
 
 
 def retrieve_relevant_documents(
-    session_ids: list[uuid.UUID],
+    user_id: str,
+    doc_ids: list[str],
     question: str,
-) -> tuple[list[Document], list[PDFSession]]:
-    """Retrieve and rerank chunks using hybrid semantic + lexical scoring."""
-    sessions = [
-        pdf_sessions[sid] for sid in session_ids if sid in pdf_sessions
-    ]
-    if not sessions:
+) -> tuple[list[Document], list[dict[str, object]]]:
+    """Retrieve and rerank chunks from Supabase pgvector using hybrid scoring."""
+    authorized_docs = db.get_authorized_documents(user_id, doc_ids)
+    if not authorized_docs:
         raise HTTPException(
             status_code=409,
             detail="Upload and process a PDF before asking a question.",
         )
 
+    valid_ids = [str(doc["id"]) for doc in authorized_docs]
+    raw_chunks = db.list_document_chunks(user_id, valid_ids)
+    if not raw_chunks:
+        raise HTTPException(
+            status_code=409,
+            detail="Selected PDF has no indexed embeddings yet. Re-upload or run migration backfill.",
+        )
+
+    try:
+        query_embedding = get_embeddings().embed_query(question)
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Question embedding failed: {error}",
+        ) from error
+
     terms = _extract_query_terms(question)
     is_summary = _is_broad_summary_query(question)
-    fetch_k = 8 if len(sessions) == 1 else 5
+    fetch_k = (8 if len(valid_ids) == 1 else 5) * len(valid_ids)
 
-    candidates: dict[tuple[str, int, str], tuple[Document, float]] = {}
+    vector_hits = db.search_document_chunks(
+        user_id, valid_ids, query_embedding, fetch_k
+    )
+
+    candidates: dict[tuple[str, int, int], tuple[Document, float]] = {}
 
     def add_candidate(doc: Document, base_score: float) -> None:
-        source = str(doc.metadata.get("source") or sessions[0].pdf_name)
+        doc_id = str(doc.metadata.get("pdf_document_id", ""))
         page = int(doc.metadata.get("page", 0))
-        key = (source, page, doc.page_content[:120])
+        chunk_idx = int(doc.metadata.get("chunk_index", 0))
+        key = (doc_id, page, chunk_idx)
         lex = _lexical_score(doc, terms, question)
         combined = base_score + lex
         existing = candidates.get(key)
         if existing is None or combined > existing[1]:
             candidates[key] = (doc, combined)
 
-    for session in sessions:
-        for doc, sem_score in _fetch_session_candidates(session, question, fetch_k):
-            add_candidate(doc, sem_score)
+    for row in vector_hits:
+        add_candidate(_row_to_document(row), float(row["similarity"]))
 
-        # Include lexical matches from raw chunks when exact terms weren't top vector hits
-        if terms and session.chunks:
+    chunks_by_doc: dict[str, list[Document]] = {}
+    for row in raw_chunks:
+        doc = _row_to_document(row)
+        chunks_by_doc.setdefault(str(row["pdf_document_id"]), []).append(doc)
+
+    for doc_chunks in chunks_by_doc.values():
+        if terms:
             lexical_hits = []
-            for chunk in session.chunks:
+            for chunk in doc_chunks:
                 lex = _lexical_score(chunk, terms, question)
                 if lex >= 0.2:
                     lexical_hits.append((chunk, lex))
@@ -271,12 +269,11 @@ def retrieve_relevant_documents(
             for chunk, lex in lexical_hits[:3]:
                 add_candidate(chunk, 0.45 + lex)
 
-        # For summary/overview questions, ensure opening and evenly spaced context is present
-        if is_summary and session.chunks:
-            total = len(session.chunks)
+        if is_summary and doc_chunks:
+            total = len(doc_chunks)
             sample_indices = sorted({0, total // 3, (2 * total) // 3, total - 1})
             for idx in sample_indices:
-                add_candidate(session.chunks[idx], 0.55)
+                add_candidate(doc_chunks[idx], 0.55)
 
     ranked = sorted(candidates.values(), key=lambda item: item[1], reverse=True)
     if ranked and not is_summary:
@@ -291,7 +288,6 @@ def retrieve_relevant_documents(
 
     top_docs = filtered[:MAX_CONTEXT_CHUNKS]
 
-    # Order selected chunks naturally by document and page for coherent LLM reading
     top_docs.sort(
         key=lambda d: (
             str(d.metadata.get("source", "")),
@@ -299,7 +295,7 @@ def retrieve_relevant_documents(
             int(d.metadata.get("chunk_index", 0)),
         )
     )
-    return top_docs, sessions
+    return top_docs, authorized_docs
 
 
 def build_citations(
@@ -330,14 +326,15 @@ def build_citations(
 
 
 def retrieve_node(state: RagState) -> RagState:
-    """LangGraph node: retrieve relevant PDF chunks and build page citations."""
-    documents, sessions = retrieve_relevant_documents(
-        state["session_ids"], state["question"]
+    """LangGraph node: retrieve relevant PDF chunks from Supabase pgvector."""
+    documents, authorized_docs = retrieve_relevant_documents(
+        state["user_id"], state["doc_ids"], state["question"]
     )
+    default_name = str(authorized_docs[0]["name"])
     fallback_filename = (
-        str(documents[0].metadata.get("source") or sessions[0].pdf_name)
+        str(documents[0].metadata.get("source") or default_name)
         if documents
-        else sessions[0].pdf_name
+        else default_name
     )
     sources, source_citations = build_citations(documents, fallback_filename)
     return {
@@ -390,13 +387,15 @@ rag_graph = build_rag_graph()
 
 
 def run_rag_pipeline(
-    session_ids: list[uuid.UUID],
+    user_id: str,
+    doc_ids: list[str],
     question: str,
 ) -> RagState:
-    """Execute the compiled LangGraph RAG workflow for a question."""
+    """Execute the compiled LangGraph RAG workflow for a user question."""
     return rag_graph.invoke(
         {
-            "session_ids": session_ids,
+            "user_id": user_id,
+            "doc_ids": doc_ids,
             "question": question,
         }
     )

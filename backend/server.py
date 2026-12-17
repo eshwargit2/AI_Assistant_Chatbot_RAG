@@ -207,8 +207,8 @@ async def upload_pdf(
                 detail="The PDF is too large. Maximum upload size is 20 MB.",
             )
 
-        indexed = Rag.index_pdf(session_id, pdf_bytes, filename)
-        db.save_user_document(
+        indexed = Rag.process_and_embed_pdf(pdf_bytes, filename)
+        db.save_user_document_with_chunks(
             doc_id=str(session_id),
             user_id=user["id"],
             conversation_id=conversation_id if access_scope == "conversation" else None,
@@ -221,8 +221,14 @@ async def upload_pdf(
             error=None,
             thumbnail=str(indexed.get("thumbnail") or "") or None,
             file_bytes=pdf_bytes,
+            chunks=indexed["embedded_chunks"],
         )
-        return indexed
+        return {
+            "filename": indexed["filename"],
+            "pages": indexed["pages"],
+            "chunks": indexed["chunks"],
+            "thumbnail": indexed["thumbnail"],
+        }
     finally:
         await file.close()
 
@@ -271,23 +277,19 @@ def delete_document(
     doc_id: uuid.UUID,
     user: dict[str, str] = Depends(require_user),
 ) -> dict[str, bool]:
-    """Delete a PDF from Supabase and clear its in-memory session."""
+    """Delete a PDF owned by the user and cascade-delete all Supabase pgvector chunks."""
     removed = db.delete_user_document(user["id"], str(doc_id))
-    Rag.delete_pdf_session(doc_id)
-    return {"removed": removed}
+    if not removed:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return {"removed": True}
 
 
 @app.delete("/api/documents")
 def clear_documents(
     user: dict[str, str] = Depends(require_user),
 ) -> dict[str, int]:
-    """Remove all PDFs owned by the signed-in user."""
+    """Remove all PDFs and cascaded pgvector chunks owned by the signed-in user."""
     removed_ids = db.clear_user_documents(user["id"])
-    for doc_id in removed_ids:
-        try:
-            Rag.delete_pdf_session(uuid.UUID(doc_id))
-        except ValueError:
-            pass
     return {"removed_count": len(removed_ids)}
 
 
@@ -296,9 +298,9 @@ def delete_session(
     session_id: uuid.UUID,
     user: dict[str, str] = Depends(require_user),
 ) -> dict[str, bool]:
-    """Delete an indexed PDF session from memory and Supabase."""
-    db.delete_user_document(user["id"], str(session_id))
-    return {"removed": Rag.delete_pdf_session(session_id)}
+    """Delete an indexed PDF session and cascade-delete all associated chunks."""
+    removed = db.delete_user_document(user["id"], str(session_id))
+    return {"removed": removed}
 
 
 @app.put("/api/conversations/{conv_id}")
@@ -324,13 +326,8 @@ def delete_conversation(
     conv_id: str,
     user: dict[str, str] = Depends(require_user),
 ) -> dict[str, object]:
-    """Delete a conversation, its messages, and private PDFs from Supabase."""
+    """Delete a conversation, messages, private PDFs, and cascaded chunks from Supabase."""
     removed_pdf_ids = db.delete_user_conversation(user["id"], conv_id)
-    for doc_id in removed_pdf_ids:
-        try:
-            Rag.delete_pdf_session(uuid.UUID(doc_id))
-        except ValueError:
-            pass
     return {"removed": True, "removed_pdf_ids": removed_pdf_ids}
 
 
@@ -339,18 +336,19 @@ def ask_question(
     request: QuestionRequest,
     user: dict[str, str] = Depends(require_user),
 ) -> dict[str, object]:
-    """Answer a question using authorized user PDFs (lazy-loading from Supabase if needed)."""
+    """Answer a question using authorized user chunks stored in Supabase pgvector."""
     question = request.question.strip()
     if not question:
         raise HTTPException(status_code=422, detail="Enter a question.")
 
-    target_ids: list[uuid.UUID] = []
+    target_ids: list[str] = []
     if request.session_id is not None:
-        target_ids.append(request.session_id)
+        target_ids.append(str(request.session_id))
     if request.session_ids:
         for sid in request.session_ids:
-            if sid not in target_ids:
-                target_ids.append(sid)
+            sid_str = str(sid)
+            if sid_str not in target_ids:
+                target_ids.append(sid_str)
 
     if not target_ids:
         raise HTTPException(
@@ -358,20 +356,7 @@ def ask_question(
             detail="Upload and process a PDF before asking a question.",
         )
 
-    authorized_docs = db.get_authorized_documents(
-        user["id"], [str(sid) for sid in target_ids]
-    )
-    authorized_map = {row["id"]: row for row in authorized_docs}
-    valid_ids = [sid for sid in target_ids if str(sid) in authorized_map]
-
-    for sid in valid_ids:
-        if not Rag.has_pdf_session(sid):
-            doc_row = authorized_map[str(sid)]
-            raw_bytes = doc_row.get("file_bytes")
-            if isinstance(raw_bytes, (bytes, bytearray)) and raw_bytes:
-                Rag.index_pdf(sid, bytes(raw_bytes), str(doc_row["name"]))
-
-    result = Rag.run_rag_pipeline(valid_ids, question)
+    result = Rag.run_rag_pipeline(user["id"], target_ids, question)
     return {
         "answer": result["answer"],
         "sources": result["sources"],
