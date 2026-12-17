@@ -691,9 +691,16 @@ export function WorkspaceProvider({ children }) {
       setIsAsking(true)
       try {
         const sessionIds = accessibleDocuments.map((d) => d.id)
+        const priorConv = conversationsRef.current.find((c) => c.id === convId)
+        const chatHistory = (priorConv?.messages ?? [])
+          .slice(0, -1)
+          .filter((m) => !m.isError && m.content?.trim())
+          .slice(-6)
+          .map((m) => ({ role: m.role, content: m.content }))
+
         let data
         try {
-          data = await askQuestion(sessionIds, questionText)
+          data = await askQuestion(sessionIds, questionText, chatHistory)
         } catch (firstErr) {
           const reuploadable = accessibleDocuments.filter(
             (d) => filesRef.current[d.id],
@@ -706,7 +713,7 @@ export function WorkspaceProvider({ children }) {
             await Promise.all(
               reuploadable.map((d) => uploadPdf(d.id, filesRef.current[d.id])),
             )
-            data = await askQuestion(sessionIds, questionText)
+            data = await askQuestion(sessionIds, questionText, chatHistory)
           } else {
             throw firstErr
           }

@@ -58,10 +58,16 @@ if FRONTEND_ASSETS_DIR.is_dir():
     )
 
 
+class ChatTurn(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class QuestionRequest(BaseModel):
     session_id: uuid.UUID | None = None
     session_ids: list[uuid.UUID] | None = None
     question: str = Field(min_length=1, max_length=2000)
+    chat_history: list[ChatTurn] | None = None
 
 
 class RegisterRequest(BaseModel):
@@ -371,7 +377,14 @@ def ask_question(
             if isinstance(raw_bytes, (bytes, bytearray)) and raw_bytes:
                 Rag.index_pdf(sid, bytes(raw_bytes), str(doc_row["name"]))
 
-    result = Rag.run_rag_pipeline(valid_ids, question)
+    history_payload = (
+        [{"role": turn.role, "content": turn.content} for turn in request.chat_history]
+        if request.chat_history
+        else None
+    )
+    result = Rag.run_rag_pipeline(
+        valid_ids, question, chat_history=history_payload
+    )
     return {
         "answer": result["answer"],
         "sources": result["sources"],
