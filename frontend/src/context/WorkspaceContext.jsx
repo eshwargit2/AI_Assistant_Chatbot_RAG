@@ -51,10 +51,7 @@ function writeJson(key, value) {
 function getInitialTheme() {
   try {
     const saved = window.localStorage.getItem(THEME_KEY)
-    if (saved === 'dark' || saved === 'light') return saved
-    if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
-      return 'dark'
-    }
+    if (saved === 'dark') return 'dark'
   } catch {
     // Ignore
   }
@@ -975,6 +972,7 @@ export function WorkspaceProvider({ children }) {
     const data = await loginUser({ email, password })
     const hasWorkspaceData = Boolean(data?.has_workspace_data)
     setAuthToken(data.token)
+    setTheme('light')
     setIsWorkspaceLoading(hasWorkspaceData)
     if (!hasWorkspaceData) {
       setDocuments([])
@@ -989,6 +987,7 @@ export function WorkspaceProvider({ children }) {
   const logoutAccount = useCallback(() => {
     setAuthToken('')
     setIsWorkspaceLoading(false)
+    setTheme('light')
     setAuthSession(null)
     Object.values(previewUrlsRef.current).forEach((u) => URL.revokeObjectURL(u))
     filesRef.current = {}
@@ -1003,6 +1002,7 @@ export function WorkspaceProvider({ children }) {
       window.localStorage.removeItem(CONVS_KEY)
       window.localStorage.removeItem(ACTIVE_CONV_KEY)
       window.localStorage.removeItem(AUTH_KEY)
+      window.localStorage.removeItem(THEME_KEY)
     } catch {
       // Ignore
     }

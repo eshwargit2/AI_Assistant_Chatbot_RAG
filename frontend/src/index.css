@@ -62,7 +62,8 @@
   }
 }
 
-.studio-grid-bg {
+.studio-grid-bg,
+.studio-grid-light {
   background-image:
     radial-gradient(circle at 1px 1px, rgba(17, 19, 28, 0.06) 1px, transparent 0);
   background-size: 24px 24px;

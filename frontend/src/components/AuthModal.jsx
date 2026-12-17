@@ -183,14 +183,14 @@ export default function AuthModal() {
       onClick={(e) => {
         if (e.target === e.currentTarget) closeAuthModal()
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs dark:bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs [color-scheme:light]"
     >
       <div className="auth-perspective w-full max-w-[420px]">
         <div className={`auth-flip-card ${isFlipped ? 'is-flipped' : ''}`}>
           {/* FRONT FACE: REGISTER */}
           <div
             inert={isFlipped ? true : undefined}
-            className={`auth-flip-face rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xl dark:border-slate-700/80 dark:bg-[#111420] ${
+            className={`auth-flip-face rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xl ${
               isFlipped ? 'pointer-events-none' : ''
             }`}
           >
@@ -202,10 +202,10 @@ export default function AuthModal() {
                   className="size-9 shrink-0 rounded-xl object-cover shadow-2xs"
                 />
                 <div>
-                  <h2 className="m-0 text-base font-bold text-[#11131c] dark:text-white">
+                  <h2 className="m-0 text-base font-bold text-[#11131c]">
                     Create your account
                   </h2>
-                  <p className="m-0 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="m-0 text-xs text-slate-500">
                     Register to access PDFture.chat AI workspace
                   </p>
                 </div>
@@ -215,7 +215,7 @@ export default function AuthModal() {
                 tabIndex={isFlipped ? -1 : 0}
                 onClick={closeAuthModal}
                 aria-label="Close popup"
-                className="grid size-7 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                className="grid size-7 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
               >
                 <Icon name="close" size={14} />
               </button>
@@ -225,7 +225,7 @@ export default function AuthModal() {
               <div>
                 <label
                   htmlFor="reg-name"
-                  className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
                 >
                   Full name
                 </label>
@@ -243,7 +243,7 @@ export default function AuthModal() {
                     onChange={(e) => setRegName(e.target.value)}
                     placeholder="Alex Morgan"
                     autoComplete="name"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0d1019] dark:text-white dark:focus:border-indigo-400"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -251,7 +251,7 @@ export default function AuthModal() {
               <div>
                 <label
                   htmlFor="reg-email"
-                  className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
                 >
                   Email address
                 </label>
@@ -269,7 +269,7 @@ export default function AuthModal() {
                     onChange={(e) => setRegEmail(e.target.value)}
                     placeholder="you@example.com"
                     autoComplete="email"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0d1019] dark:text-white dark:focus:border-indigo-400"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -277,7 +277,7 @@ export default function AuthModal() {
               <div>
                 <label
                   htmlFor="reg-password"
-                  className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
                 >
                   Password
                 </label>
@@ -295,14 +295,14 @@ export default function AuthModal() {
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="Create a strong password"
                     autoComplete="new-password"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-10 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0d1019] dark:text-white dark:focus:border-indigo-400"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-10 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none"
                   />
                   <button
                     type="button"
                     tabIndex={isFlipped ? -1 : 0}
                     onClick={() => setShowRegPass((v) => !v)}
                     aria-label={showRegPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:text-slate-600"
                   >
                     <Icon name={showRegPass ? 'eyeOff' : 'eye'} size={15} />
                   </button>
@@ -310,7 +310,7 @@ export default function AuthModal() {
 
                 {/* Live Password Strength Indicator */}
                 {regPassword.length > 0 && (
-                  <div className="mt-2 space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-[#0d1019]">
+                  <div className="mt-2 space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="grid flex-1 grid-cols-4 gap-1.5">
                         {[1, 2, 3, 4].map((idx) => (
@@ -319,7 +319,7 @@ export default function AuthModal() {
                             className={`h-1.5 rounded-full transition-colors duration-200 ${
                               idx <= strength.score
                                 ? activeBarColor
-                                : 'bg-slate-200 dark:bg-slate-700'
+                                : 'bg-slate-200'
                             }`}
                           />
                         ))}
@@ -327,10 +327,10 @@ export default function AuthModal() {
                       <span
                         className={`text-[11px] font-bold ${
                           strength.level === 'strong'
-                            ? 'text-emerald-600 dark:text-emerald-400'
+                            ? 'text-emerald-600'
                             : strength.level === 'medium'
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-rose-600 dark:text-rose-400'
+                              ? 'text-amber-600'
+                              : 'text-rose-600'
                         }`}
                       >
                         {strength.label}
@@ -343,8 +343,8 @@ export default function AuthModal() {
                           key={c.id}
                           className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
                             c.ok
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                              : 'bg-white text-slate-500 dark:bg-[#161a29] dark:text-slate-400'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-white text-slate-500'
                           }`}
                         >
                           <Icon name={c.ok ? 'check' : 'minus'} size={9} />
@@ -359,7 +359,7 @@ export default function AuthModal() {
               {regError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+                  className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
                 >
                   <Icon name="alert" size={14} className="mt-0.5" />
                   <span>{regError}</span>
@@ -370,7 +370,7 @@ export default function AuthModal() {
                 type="submit"
                 disabled={regBusy}
                 tabIndex={isFlipped ? -1 : 0}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#4338ca] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3730a3] disabled:opacity-60 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#4338ca] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3730a3] disabled:opacity-60"
               >
                 {regBusy && (
                   <Icon name="loader" size={15} className="animate-spin" />
@@ -379,13 +379,13 @@ export default function AuthModal() {
               </button>
             </form>
 
-            <div className="mt-4 border-t border-slate-100 pt-3.5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <div className="mt-4 border-t border-slate-100 pt-3.5 text-center text-xs text-slate-500">
               Already have an account?{' '}
               <button
                 type="button"
                 tabIndex={isFlipped ? -1 : 0}
                 onClick={flipToLogin}
-                className="font-semibold text-[#4338ca] hover:underline dark:text-indigo-400"
+                className="font-semibold text-[#4338ca] hover:underline"
               >
                 Sign in
               </button>
@@ -395,7 +395,7 @@ export default function AuthModal() {
           {/* BACK FACE: LOGIN */}
           <div
             inert={!isFlipped ? true : undefined}
-            className={`auth-flip-face auth-flip-back rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xl dark:border-slate-700/80 dark:bg-[#111420] ${
+            className={`auth-flip-face auth-flip-back rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xl ${
               !isFlipped ? 'pointer-events-none' : ''
             }`}
           >
@@ -407,10 +407,10 @@ export default function AuthModal() {
                   className="size-9 shrink-0 rounded-xl object-cover shadow-2xs"
                 />
                 <div>
-                  <h2 className="m-0 text-base font-bold text-[#11131c] dark:text-white">
+                  <h2 className="m-0 text-base font-bold text-[#11131c]">
                     Welcome back
                   </h2>
-                  <p className="m-0 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="m-0 text-xs text-slate-500">
                     Sign in to open your dashboard
                   </p>
                 </div>
@@ -420,7 +420,7 @@ export default function AuthModal() {
                 tabIndex={!isFlipped ? -1 : 0}
                 onClick={closeAuthModal}
                 aria-label="Close popup"
-                className="grid size-7 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                className="grid size-7 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
               >
                 <Icon name="close" size={14} />
               </button>
@@ -429,7 +429,7 @@ export default function AuthModal() {
             {loginNotice && (
               <div
                 role="status"
-                className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800"
               >
                 <Icon name="check" size={14} />
                 <span>{loginNotice}</span>
@@ -440,7 +440,7 @@ export default function AuthModal() {
               <div>
                 <label
                   htmlFor="login-email"
-                  className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
                 >
                   Email address
                 </label>
@@ -458,7 +458,7 @@ export default function AuthModal() {
                     onChange={(e) => setLoginEmail(e.target.value)}
                     placeholder="you@example.com"
                     autoComplete="email"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0d1019] dark:text-white dark:focus:border-indigo-400"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -466,7 +466,7 @@ export default function AuthModal() {
               <div>
                 <label
                   htmlFor="login-password"
-                  className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
                 >
                   Password
                 </label>
@@ -484,7 +484,7 @@ export default function AuthModal() {
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-10 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0d1019] dark:text-white dark:focus:border-indigo-400"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-10 text-sm text-[#11131c] focus:border-[#4338ca] focus:bg-white focus:outline-none"
                   />
                   <button
                     type="button"
@@ -493,7 +493,7 @@ export default function AuthModal() {
                     aria-label={
                       showLoginPass ? 'Hide password' : 'Show password'
                     }
-                    className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:text-slate-600"
                   >
                     <Icon name={showLoginPass ? 'eyeOff' : 'eye'} size={15} />
                   </button>
@@ -503,7 +503,7 @@ export default function AuthModal() {
               {loginError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+                  className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
                 >
                   <Icon name="alert" size={14} className="mt-0.5" />
                   <span>{loginError}</span>
@@ -514,7 +514,7 @@ export default function AuthModal() {
                 type="submit"
                 disabled={loginBusy}
                 tabIndex={!isFlipped ? -1 : 0}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#4338ca] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3730a3] disabled:opacity-60 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#4338ca] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3730a3] disabled:opacity-60"
               >
                 {loginBusy && (
                   <Icon name="loader" size={15} className="animate-spin" />
@@ -524,13 +524,13 @@ export default function AuthModal() {
               </button>
             </form>
 
-            <div className="mt-4 border-t border-slate-100 pt-3.5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <div className="mt-4 border-t border-slate-100 pt-3.5 text-center text-xs text-slate-500">
               Need an account?{' '}
               <button
                 type="button"
                 tabIndex={!isFlipped ? -1 : 0}
                 onClick={flipToRegister}
-                className="font-semibold text-[#4338ca] hover:underline dark:text-indigo-400"
+                className="font-semibold text-[#4338ca] hover:underline"
               >
                 Register
               </button>
