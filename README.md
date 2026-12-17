@@ -1,6 +1,6 @@
 # PDFture.chat AI
 
-PDFture.chat AI is a full-stack AI PDF document assistant built with **React**, **FastAPI**, **LangGraph**, **Chroma**, **Google Gemini**, and **Supabase PostgreSQL**. Users can register and sign in securely, upload PDFs with conversation-scoped or workspace-wide access controls, inspect documents side-by-side in a split-screen reader, and ask grounded questions with verified page citations.
+PDFture.chat AI is a full-stack AI PDF document assistant built with **React**, **FastAPI**, **LangGraph**, **Google Gemini**, and **Supabase PostgreSQL (`pgvector`)**. Users can register and sign in securely, upload PDFs with conversation-scoped or workspace-wide access controls, inspect documents side-by-side in a split-screen reader, and ask grounded questions with verified page citations.
 
 ---
 
@@ -10,7 +10,7 @@ PDFture.chat AI is a full-stack AI PDF document assistant built with **React**, 
 - **Scoped PDF Privacy Controls**:
   - **Only This Conversation**: Locks confidential PDFs strictly to a selected chat thread.
   - **All Conversations**: Shares reference PDFs across every chat in your library, with confirmation safeguards before switching a private document to shared.
-- **Full Supabase Persistence**: Stores user accounts, conversations, ordered chat messages, rendered page-1 thumbnails, and raw PDF binaries (`BYTEA`) in Supabase PostgreSQL.
+- **Full Supabase + pgvector Persistence**: Stores user accounts, conversations, ordered chat messages, rendered page-1 thumbnails, raw PDF binaries (`BYTEA`), and `3072`-dimensional `gemini-embedding-001` vector chunks (`document_chunks`) in Supabase PostgreSQL with `ON DELETE CASCADE` cleanup.
 - **LangGraph Retrieval & Grounded Answers**: Uses PyMuPDF text extraction, `RecursiveCharacterTextSplitter` (`800` chunk size, `200` overlap), Gemini embeddings (`models/gemini-embedding-001`), hybrid semantic + lexical reranking, and a compiled LangGraph workflow (`retrieve` -> `generate` or `fallback`) powered by `gemini-3.5-flash-lite`.
 - **Split-Screen Workspace & Responsive UI**: Drag-to-resize PDF pane, full-screen chat or maximized PDF view, mobile tab switcher with full-tab PDF viewer, ChatGPT-style inline message edit/resend/delete controls, first-page PDF Library cards, centered **Indexing Queue** progress modal, and light/dark themes.
 
@@ -26,8 +26,9 @@ Project/
 │   ├── requirements.txt      # Python dependencies
 │   ├── server.py             # FastAPI endpoints & static SPA fallback
 │   ├── auth.py               # Registration, PBKDF2 hashing & token verification
-│   ├── db.py                 # Supabase PostgreSQL schema & CRUD helpers
-│   ├── Rag.py                # PyMuPDF parsing, Chroma indexing & LangGraph pipeline
+│   ├── db.py                 # Supabase PostgreSQL + pgvector schema & CRUD helpers
+│   ├── Rag.py                # PyMuPDF parsing, pgvector retrieval & LangGraph pipeline
+│   ├── backfill_chunks.py    # One-time migration script for pre-existing PDFs
 │   └── llm.py                # Gemini LLM, embeddings & plain-text cleaning
 └── frontend/
     ├── index.html
@@ -51,10 +52,10 @@ Project/
 flowchart LR
     Client["React 19 + Vite SPA (Tailwind CSS v4)"] -->|"/api/* (JSON + Multipart)"| API["FastAPI Server (server.py)"]
     API -->|"Register / Login / Verify"| Auth["Auth Module (auth.py)"]
-    API -->|"Users, Chats & PDF Binaries"| DB[("Supabase PostgreSQL (db.py)")]
+    API -->|"Users, Chats, PDFs & Vector Chunks"| DB[("Supabase PostgreSQL + pgvector (db.py)")]
     API -->|"Upload & Q&A"| RAG["LangGraph RAG Pipeline (Rag.py)"]
     RAG -->|"Text & Page-1 Thumbnail"| PyMuPDF["PyMuPDF Extractor"]
-    RAG -->|"Vector Search"| Chroma[("Chroma In-Memory Store")]
+    RAG -->|"pgvector Cosine Search"| DB
     RAG -->|"Embeddings & Generation"| Gemini["Google Gemini API (llm.py)"]
 ```
 
@@ -64,14 +65,12 @@ flowchart LR
 flowchart TD
     Upload["User Uploads PDF + Chooses Scope (Private or Shared)"] --> Parse["PyMuPDF Extracts Text & Renders Page 1 JPEG"]
     Parse --> Split["Split into Chunks (800 chars, 200 overlap)"]
-    Split --> Embed["Embed Chunks with gemini-embedding-001 into Chroma"]
-    Embed --> Persist["Save Metadata, Thumbnail & PDF Bytes to Supabase"]
+    Split --> Embed["Embed Chunks Once with gemini-embedding-001 (3072 dims)"]
+    Embed --> Persist["Atomically Save PDF Bytes, Metadata & Vectors to Supabase pgvector"]
     Persist --> Ask["User Asks Question in Chat"]
-    Ask --> AuthCheck["Verify Token & Authorized Session Ownership in Supabase"]
-    AuthCheck --> EnsureLoaded{"Vector Session in Memory?"}
-    EnsureLoaded -->|"No (e.g. Server Restart)"| Rehydrate["Re-index Stored PDF Bytes from Supabase"]
-    EnsureLoaded -->|"Yes"| Retrieve["LangGraph Node: Retrieve + Hybrid Lexical Rerank"]
-    Rehydrate --> Retrieve
+    Ask --> AuthCheck["Verify Token & User Ownership in Supabase"]
+    AuthCheck --> QueryEmbed["Embed Question Once with gemini-embedding-001"]
+    QueryEmbed --> Retrieve["LangGraph Node: pgvector Similarity Search + Hybrid Lexical Rerank"]
     Retrieve -->|"Relevant Chunks Found"| Generate["LangGraph Node: Generate Grounded Plain-Text Answer + Citations"]
     Retrieve -->|"No Match"| Fallback["LangGraph Node: Return Not-Found Fallback"]
 ```
@@ -102,9 +101,9 @@ GOOGLE_API_KEY=your_gemini_api_key_here
 DATABASE_URL=postgresql://postgres:your_db_password@your_supabase_host:5432/postgres?sslmode=require
 ```
 
-> Database tables (`users`, `conversations`, `chat_messages`, and `pdf_documents`) are created automatically on first connection via `db.init_db()`.
+> Database tables (`users`, `conversations`, `chat_messages`, `pdf_documents`, and pgvector-indexed `document_chunks`) and the `vector` extension are created automatically on first connection via `db.init_db()`. Deleting a PDF cascades atomically (`ON DELETE CASCADE`) to remove all associated `document_chunks` embeddings, text chunks, PDF bytes, and thumbnails.
 
-### 2. Backend Setup & Execution
+### 2. Backend Setup, Migration & Execution
 
 From the project root (`Project/`):
 
@@ -112,8 +111,11 @@ From the project root (`Project/`):
 python -m venv backend\venv
 backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 cd backend
+.\venv\Scripts\python.exe backfill_chunks.py
 .\venv\Scripts\python.exe -m uvicorn server:app --reload --host 127.0.0.1 --port 8000
 ```
+
+> Run `backfill_chunks.py` once after upgrading from in-memory ChromaDB to index any pre-existing `pdf_documents` into `document_chunks` (`vector(3072)`). It is idempotent and skips documents that already have stored embeddings. If database connectivity or `GOOGLE_API_KEY` is missing, `/api/upload`, `/api/ask`, and `backfill_chunks.py` return explicit configuration/connection errors without partial chunk writes.
 
 Verify the backend health check in a browser or terminal:
 
