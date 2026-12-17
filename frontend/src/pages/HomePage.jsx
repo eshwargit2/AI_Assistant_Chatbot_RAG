@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import appIcon from '../assets/app-icon.png'
 import Icon from '../components/Icon'
 import { useWorkspace } from '../context/useWorkspace'
 
@@ -324,17 +325,19 @@ export default function HomePage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f8f9fc] text-[#11131c] dark:bg-[#090b10] dark:text-slate-100">
+    <div className="page-transition flex min-h-screen flex-col bg-[#f8f9fc] text-[#11131c] dark:bg-[#090b10] dark:text-slate-100">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-[#f8f9fc]/85 backdrop-blur-md dark:border-slate-800/80 dark:bg-[#090b10]/85">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link
             to="/"
             className="font-display inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#11131c] no-underline dark:text-white"
           >
-            <span className="grid size-8 place-items-center rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#312e81] text-white">
-              <Icon name="book" size={17} />
-            </span>
-            <span>pagewise</span>
+            <img
+              src={appIcon}
+              alt=""
+              className="size-8 rounded-xl object-cover shadow-2xs"
+            />
+            <span>PDFture.chat AI</span>
           </Link>
 
           <div className="flex items-center gap-2">
@@ -629,8 +632,7 @@ export default function HomePage() {
       </main>
 
       <footer className="bg-white px-4 py-5 text-center text-xs text-slate-500 dark:bg-[#0d1019] dark:text-slate-400">
-        Pagewise AI Document Studio · Always verify responses against source
-        PDFs.
+        PDFture.chat AI · Always verify responses against source PDFs.
       </footer>
     </div>
   )

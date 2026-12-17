@@ -98,16 +98,7 @@ export function WorkspaceProvider({ children }) {
     setAuthToken('')
     return null
   })
-  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(() => {
-    const saved = readJson(AUTH_KEY, null)
-    if (!saved?.user || !saved?.token) return false
-    const savedDocs = readJson(DOCS_KEY, [])
-    const savedConvs = readJson(CONVS_KEY, [])
-    return (
-      (Array.isArray(savedDocs) && savedDocs.length > 0) ||
-      (Array.isArray(savedConvs) && savedConvs.length > 0)
-    )
-  })
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(false)
   const [authModalMode, setAuthModalMode] = useState(null) // null | 'register' | 'login'
 
   const previewUrlsRef = useRef(previewUrls)

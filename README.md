@@ -1,6 +1,6 @@
-# Pagewise — AI Document Studio
+# PDFture.chat AI
 
-Pagewise is a full-stack AI PDF document assistant built with **React**, **FastAPI**, **LangGraph**, **Chroma**, **Google Gemini**, and **Supabase PostgreSQL**. Users can register and sign in securely, upload PDFs with conversation-scoped or workspace-wide access controls, inspect documents side-by-side in a split-screen reader, and ask grounded questions with verified page citations.
+PDFture.chat AI is a full-stack AI PDF document assistant built with **React**, **FastAPI**, **LangGraph**, **Chroma**, **Google Gemini**, and **Supabase PostgreSQL**. Users can register and sign in securely, upload PDFs with conversation-scoped or workspace-wide access controls, inspect documents side-by-side in a split-screen reader, and ask grounded questions with verified page citations.
 
 ---
 

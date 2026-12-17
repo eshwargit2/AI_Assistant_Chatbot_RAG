@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import appIcon from '../assets/app-icon.png'
 import { useWorkspace } from '../context/useWorkspace'
 import Icon from './Icon'
 
@@ -117,6 +118,9 @@ export default function AuthModal() {
       setLoginError('')
       setLoginNotice('Account created! Sign in to open your dashboard.')
       setRegPassword('')
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+      }
       setIsFlipped(true)
     } catch (err) {
       setRegError(
@@ -157,11 +161,25 @@ export default function AuthModal() {
     }
   }
 
+  function flipToLogin(e) {
+    e?.currentTarget?.blur()
+    setRegError('')
+    setLoginError('')
+    setIsFlipped(true)
+  }
+
+  function flipToRegister(e) {
+    e?.currentTarget?.blur()
+    setLoginNotice('')
+    setLoginError('')
+    setIsFlipped(false)
+  }
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={isFlipped ? 'Sign in to Pagewise' : 'Create your Pagewise account'}
+      aria-label={isFlipped ? 'Sign in to PDFture.chat AI' : 'Create your PDFture.chat AI account'}
       onClick={(e) => {
         if (e.target === e.currentTarget) closeAuthModal()
       }}
@@ -171,22 +189,24 @@ export default function AuthModal() {
         <div className={`auth-flip-card ${isFlipped ? 'is-flipped' : ''}`}>
           {/* FRONT FACE: REGISTER */}
           <div
-            aria-hidden={isFlipped}
+            inert={isFlipped ? true : undefined}
             className={`auth-flip-face rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xl dark:border-slate-700/80 dark:bg-[#111420] ${
               isFlipped ? 'pointer-events-none' : ''
             }`}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#312e81] text-white">
-                  <Icon name="book" size={17} />
-                </span>
+                <img
+                  src={appIcon}
+                  alt=""
+                  className="size-9 shrink-0 rounded-xl object-cover shadow-2xs"
+                />
                 <div>
                   <h2 className="m-0 text-base font-bold text-[#11131c] dark:text-white">
                     Create your account
                   </h2>
                   <p className="m-0 text-xs text-slate-500 dark:text-slate-400">
-                    Register to access Pagewise PDF workspace
+                    Register to access PDFture.chat AI workspace
                   </p>
                 </div>
               </div>
@@ -364,11 +384,7 @@ export default function AuthModal() {
               <button
                 type="button"
                 tabIndex={isFlipped ? -1 : 0}
-                onClick={() => {
-                  setRegError('')
-                  setLoginError('')
-                  setIsFlipped(true)
-                }}
+                onClick={flipToLogin}
                 className="font-semibold text-[#4338ca] hover:underline dark:text-indigo-400"
               >
                 Sign in
@@ -378,16 +394,18 @@ export default function AuthModal() {
 
           {/* BACK FACE: LOGIN */}
           <div
-            aria-hidden={!isFlipped}
+            inert={!isFlipped ? true : undefined}
             className={`auth-flip-face auth-flip-back rounded-2xl border border-slate-200/90 bg-white p-6 shadow-2xl dark:border-slate-700/80 dark:bg-[#111420] ${
               !isFlipped ? 'pointer-events-none' : ''
             }`}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#312e81] text-white">
-                  <Icon name="shield" size={17} />
-                </span>
+                <img
+                  src={appIcon}
+                  alt=""
+                  className="size-9 shrink-0 rounded-xl object-cover shadow-2xs"
+                />
                 <div>
                   <h2 className="m-0 text-base font-bold text-[#11131c] dark:text-white">
                     Welcome back
@@ -511,11 +529,7 @@ export default function AuthModal() {
               <button
                 type="button"
                 tabIndex={!isFlipped ? -1 : 0}
-                onClick={() => {
-                  setLoginNotice('')
-                  setLoginError('')
-                  setIsFlipped(false)
-                }}
+                onClick={flipToRegister}
                 className="font-semibold text-[#4338ca] hover:underline dark:text-indigo-400"
               >
                 Register

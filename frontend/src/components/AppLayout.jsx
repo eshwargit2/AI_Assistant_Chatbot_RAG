@@ -5,6 +5,7 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom'
+import appIcon from '../assets/app-icon.png'
 import { useWorkspace } from '../context/useWorkspace'
 import Icon from './Icon'
 
@@ -58,9 +59,11 @@ export default function AppLayout() {
               aria-hidden="true"
               className="absolute inset-0 animate-spin rounded-2xl border-2 border-indigo-200/80 border-t-[#4338ca] dark:border-indigo-500/20 dark:border-t-indigo-400"
             />
-            <span className="grid size-12 place-items-center rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#312e81] text-white shadow-md">
-              <Icon name="book" size={22} />
-            </span>
+            <img
+              src={appIcon}
+              alt=""
+              className="size-12 rounded-xl object-cover shadow-md"
+            />
           </div>
 
           <h2 className="font-display m-0 mt-5 text-lg font-bold tracking-tight text-[#11131c] dark:text-white">
@@ -97,12 +100,14 @@ export default function AppLayout() {
       <aside className="hidden w-60 shrink-0 flex-col border-r border-white/[0.06] bg-[#0f111a] px-4 py-5 text-slate-300 md:flex">
         <Link
           to="/"
-          className="font-display mb-8 inline-flex items-center gap-2.5 px-2 text-lg font-bold tracking-tight text-white no-underline"
+          className="font-display mb-8 inline-flex items-center gap-2.5 px-2 text-[15px] font-bold tracking-tight text-white no-underline"
         >
-          <span className="grid size-8 place-items-center rounded-xl bg-gradient-to-br from-[#4f46e5] to-[#312e81] text-white">
-            <Icon name="book" size={16} />
-          </span>
-          <span>pagewise</span>
+          <img
+            src={appIcon}
+            alt=""
+            className="size-8 shrink-0 rounded-xl object-cover shadow-2xs"
+          />
+          <span className="truncate">PDFture.chat AI</span>
         </Link>
 
         <p className="mb-2 px-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
@@ -233,12 +238,14 @@ export default function AppLayout() {
           <div className="flex items-center gap-3">
             <Link
               to="/"
-              className="font-display inline-flex items-center gap-2 text-base font-bold text-[#11131c] no-underline md:hidden dark:text-white"
+              className="font-display inline-flex min-w-0 items-center gap-2 text-sm font-bold text-[#11131c] no-underline sm:text-base md:hidden dark:text-white"
             >
-              <span className="grid size-7 place-items-center rounded-lg bg-gradient-to-br from-[#4f46e5] to-[#312e81] text-white">
-                <Icon name="book" size={14} />
-              </span>
-              <span>pagewise</span>
+              <img
+                src={appIcon}
+                alt=""
+                className="size-7 shrink-0 rounded-lg object-cover shadow-2xs"
+              />
+              <span className="truncate">PDFture.chat AI</span>
             </Link>
             <span className="hidden text-sm font-semibold text-[#11131c] md:inline dark:text-white">
               {pageTitle}
@@ -299,7 +306,14 @@ export default function AppLayout() {
               : 'overflow-x-hidden overflow-y-auto px-3.5 pb-24 pt-5 sm:px-6 sm:pt-6 lg:px-8 md:pb-10 custom-scrollbar'
           }`}
         >
-          <Outlet />
+          <div
+            key={pathname}
+            className={`page-transition ${
+              isChatRoute ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : ''
+            }`}
+          >
+            <Outlet />
+          </div>
         </main>
       </div>
 

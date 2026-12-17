@@ -295,9 +295,6 @@ export default function ChatPage() {
             <div className="custom-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
               {!messages.length ? (
                 <div className="flex flex-1 flex-col items-center justify-center px-5 py-8 text-center">
-                  <span className="mb-4 grid size-14 place-items-center rounded-2xl bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/15 dark:text-indigo-300">
-                    <Icon name="sparkles" size={26} />
-                  </span>
                   <h2 className="m-0 text-xl font-bold text-[#11131c] dark:text-white">
                     {accessibleDocuments.length
                       ? 'Ask anything about your PDFs'

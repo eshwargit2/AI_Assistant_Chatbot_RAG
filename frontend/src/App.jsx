@@ -16,18 +16,18 @@ import PdfLibraryPage from './pages/PdfLibraryPage'
 import PdfUploadPage from './pages/PdfUploadPage'
 
 const TITLES = {
-  '/': 'Home',
-  '/dashboard': 'Dashboard',
-  '/upload': 'PDF Upload',
-  '/chat': 'Chat',
-  '/conversations': 'Conversations',
-  '/library': 'PDF Library',
+  '/': 'PDFture.chat AI',
+  '/dashboard': 'PDFture.chat AI - Dashboard',
+  '/upload': 'PDFture.chat AI - PDF Upload',
+  '/chat': 'PDFture.chat AI - Chat',
+  '/conversations': 'PDFture.chat AI - Conversations',
+  '/library': 'PDFture.chat AI - PDF Library',
 }
 
 function TitleSync() {
   const { pathname } = useLocation()
   useEffect(() => {
-    document.title = TITLES[pathname] ?? 'Home'
+    document.title = TITLES[pathname] ?? 'PDFture.chat AI'
   }, [pathname])
   return null
 }

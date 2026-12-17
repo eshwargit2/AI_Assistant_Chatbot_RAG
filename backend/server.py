@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for the Pagewise API, Supabase persistence, and static frontend."""
+"""FastAPI entrypoint for the PDFture.chat AI API, Supabase persistence, and static frontend."""
 
 import re
 import uuid
@@ -35,7 +35,7 @@ FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 FRONTEND_FILE = FRONTEND_DIST_DIR / "index.html"
 MAX_PDF_BYTES = 20 * 1024 * 1024
 
-app = FastAPI(title="Pagewise AI Document Studio API")
+app = FastAPI(title="PDFture.chat AI API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -128,7 +128,7 @@ def home() -> FileResponse | JSONResponse:
     return JSONResponse(
         {
             "status": "ok",
-            "message": "Pagewise API is running. Build frontend/dist or start the Vite dev server.",
+            "message": "PDFture.chat AI API is running. Build frontend/dist or start the Vite dev server.",
         }
     )
 
@@ -382,15 +382,20 @@ def ask_question(
 
 @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
 def spa_fallback(full_path: str) -> FileResponse | JSONResponse:
-    """Serve the React SPA for client-side routes like /dashboard, /upload, /chat."""
+    """Serve the React SPA or public assets for client-side routes."""
     if full_path.startswith("api/"):
         raise HTTPException(status_code=404, detail="API endpoint not found.")
+    if full_path:
+        dist_root = FRONTEND_DIST_DIR.resolve()
+        candidate = (dist_root / full_path).resolve()
+        if candidate.is_relative_to(dist_root) and candidate.is_file():
+            return FileResponse(candidate)
     if FRONTEND_FILE.is_file():
         return FileResponse(FRONTEND_FILE)
     return JSONResponse(
         {
             "status": "ok",
-            "message": "Pagewise API is running. Build frontend/dist or start the Vite dev server.",
+            "message": "PDFture.chat AI API is running. Build frontend/dist or start the Vite dev server.",
         }
     )
 
