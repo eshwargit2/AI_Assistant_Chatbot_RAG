@@ -164,6 +164,11 @@ def index_pdf(
     }
 
 
+def has_pdf_session(session_id: uuid.UUID) -> bool:
+    """Return True when an indexed vector session is active in memory."""
+    return session_id in pdf_sessions
+
+
 def delete_pdf_session(session_id: uuid.UUID) -> bool:
     """Remove an indexed PDF session if present."""
     return pdf_sessions.pop(session_id, None) is not None

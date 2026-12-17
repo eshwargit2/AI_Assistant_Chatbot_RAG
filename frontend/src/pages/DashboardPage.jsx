@@ -52,7 +52,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 sm:space-y-6">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-4 sm:space-y-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end sm:gap-4">
         <div className="flex items-start gap-3">
           <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-indigo-50 text-[#4338ca] sm:size-10 dark:bg-indigo-500/15 dark:text-indigo-300">
@@ -88,11 +88,11 @@ export default function DashboardPage() {
       </div>
 
       {/* Summary Stats */}
-      <section className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+      <section className="grid min-w-0 grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         {stats.map((stat) => (
           <div
             key={stat.label}
-            className="flex items-center gap-2.5 rounded-xl border border-slate-200/90 bg-white p-3 shadow-2xs transition-colors hover:border-slate-300 sm:gap-3.5 sm:rounded-2xl sm:p-4 dark:border-slate-800 dark:bg-[#111420] dark:hover:border-slate-700"
+            className="flex min-w-0 items-center gap-2.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white p-3 shadow-2xs transition-colors hover:border-slate-300 sm:gap-3.5 sm:rounded-2xl sm:p-4 dark:border-slate-800 dark:bg-[#111420] dark:hover:border-slate-700"
           >
             <span
               className={`grid size-8 shrink-0 place-items-center rounded-lg sm:size-10 sm:rounded-xl ${stat.tint}`}
@@ -112,18 +112,18 @@ export default function DashboardPage() {
       </section>
 
       {/* Recent PDFs & Recent Conversations */}
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-[#111420]">
-          <div className="mb-3 flex items-center justify-between sm:mb-4">
-            <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-[#11131c] sm:text-base dark:text-white">
-              <span className="grid size-6 place-items-center rounded-lg bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/15 dark:text-indigo-300">
+      <div className="grid min-w-0 gap-4 sm:gap-6 lg:grid-cols-2">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-[#111420]">
+          <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
+            <h2 className="m-0 flex min-w-0 items-center gap-2 text-sm font-bold text-[#11131c] sm:text-base dark:text-white">
+              <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-indigo-50 text-[#4338ca] dark:bg-indigo-500/15 dark:text-indigo-300">
                 <Icon name="file" size={13} />
               </span>
-              <span>Recent PDFs</span>
+              <span className="truncate">Recent PDFs</span>
             </h2>
             <Link
               to="/library"
-              className="text-xs font-semibold text-[#4338ca] no-underline hover:underline dark:text-indigo-400"
+              className="shrink-0 text-xs font-semibold text-[#4338ca] no-underline hover:underline dark:text-indigo-400"
             >
               View library
             </Link>
@@ -143,13 +143,13 @@ export default function DashboardPage() {
               </Link>
             </div>
           ) : (
-            <ul className="m-0 divide-y divide-slate-100 p-0 list-none dark:divide-slate-800">
+            <ul className="m-0 min-w-0 divide-y divide-slate-100 p-0 list-none dark:divide-slate-800">
               {documents.slice(0, 5).map((doc) => {
                 const isPrivate = doc.accessScope === 'conversation'
                 return (
                   <li
                     key={doc.id}
-                    className="flex items-center justify-between gap-2.5 py-2.5 first:pt-0 last:pb-0 sm:gap-3 sm:py-3"
+                    className="flex min-w-0 items-center justify-between gap-2.5 py-2.5 first:pt-0 last:pb-0 sm:gap-3 sm:py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -159,7 +159,7 @@ export default function DashboardPage() {
                         <p className="m-0 truncate text-xs font-medium text-[#11131c] sm:text-sm dark:text-slate-100">
                           {doc.name}
                         </p>
-                        <p className="m-0 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+                        <p className="m-0 truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
                           {formatSize(doc.size)}
                           {doc.pages ? ` · ${doc.pages} pages` : ''}
                         </p>
@@ -182,17 +182,17 @@ export default function DashboardPage() {
           )}
         </section>
 
-        <section className="rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-[#111420]">
-          <div className="mb-3 flex items-center justify-between sm:mb-4">
-            <h2 className="m-0 flex items-center gap-2 text-sm font-bold text-[#11131c] sm:text-base dark:text-white">
-              <span className="grid size-6 place-items-center rounded-lg bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-[#111420]">
+          <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
+            <h2 className="m-0 flex min-w-0 items-center gap-2 text-sm font-bold text-[#11131c] sm:text-base dark:text-white">
+              <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
                 <Icon name="messages" size={13} />
               </span>
-              <span>Conversations</span>
+              <span className="truncate">Conversations</span>
             </h2>
             <Link
               to="/conversations"
-              className="text-xs font-semibold text-[#4338ca] no-underline hover:underline dark:text-indigo-400"
+              className="shrink-0 text-xs font-semibold text-[#4338ca] no-underline hover:underline dark:text-indigo-400"
             >
               View all
             </Link>
@@ -212,16 +212,19 @@ export default function DashboardPage() {
               </Link>
             </div>
           ) : (
-            <ul className="m-0 divide-y divide-slate-100 p-0 list-none dark:divide-slate-800">
+            <ul className="m-0 min-w-0 divide-y divide-slate-100 p-0 list-none dark:divide-slate-800">
               {conversations.slice(0, 5).map((conv) => (
-                <li key={conv.id} className="py-1.5 first:pt-0 last:pb-0 sm:py-2">
+                <li
+                  key={conv.id}
+                  className="min-w-0 py-1.5 first:pt-0 last:pb-0 sm:py-2"
+                >
                   <button
                     type="button"
                     onClick={() => {
                       setActiveConversationId(conv.id)
                       navigate('/chat')
                     }}
-                    className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2 py-1.5 text-left transition hover:bg-slate-50 sm:gap-3 sm:py-2 dark:hover:bg-white/[0.04]"
+                    className="flex w-full min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-xl px-1.5 py-1.5 text-left transition hover:bg-slate-50 sm:gap-3 sm:px-2 sm:py-2 dark:hover:bg-white/[0.04]"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -231,7 +234,7 @@ export default function DashboardPage() {
                         <p className="m-0 truncate text-xs font-medium text-[#11131c] sm:text-sm dark:text-slate-100">
                           {conv.title}
                         </p>
-                        <p className="m-0 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+                        <p className="m-0 truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
                           {conv.messages.length}{' '}
                           {conv.messages.length === 1 ? 'message' : 'messages'}
                         </p>
