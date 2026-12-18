@@ -20,8 +20,8 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-MAX_CONTEXT_CHUNKS = 5
-MAX_SUMMARY_CHUNKS = 10
+MAX_CONTEXT_CHUNKS = 8
+MAX_SUMMARY_CHUNKS = 12
 MAX_CONTEXT_CHARS = 14000
 
 STOPWORDS = {
@@ -48,6 +48,22 @@ SUMMARY_PATTERNS = (
 )
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*")
+_HYPHEN_PROJECT_ID_RE = re.compile(
+    r"\b([A-Za-z]{1,8}[-_]\d{1,6}(?:[-_][A-Za-z0-9]{1,8})*)\b"
+)
+_EXPLICIT_PROJECT_ID_RE = re.compile(
+    r"\bproject\s*(?:id|code|no\.?|number|#)?\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,20})\b",
+    re.IGNORECASE,
+)
+_NON_PROJECT_ID_PREFIXES = {
+    "FY", "Q1", "Q2", "Q3", "Q4", "TLS", "AES", "SHA", "COVID", "ISO",
+    "HTTP", "HTTPS", "UTF", "PAGE", "PART", "SEC", "FIG", "NO", "ID",
+}
+_BROAD_PROJECT_LIST_RE = re.compile(
+    r"\b(?:all|every|list|how many|count|total|summarize|summary|overview|compare)\b",
+    re.IGNORECASE,
+)
+_PROJECT_MENTION_RE = re.compile(r"\bprojects?\b", re.IGNORECASE)
 
 
 def _normalize_stem(token: str) -> str:
@@ -85,6 +101,36 @@ def _tokenize(text: str, include_stems: bool = True) -> list[str]:
                 if part and part not in STOPWORDS and (len(part) > 1 or any(c.isdigit() for c in part)):
                     tokens.append(part)
     return tokens
+
+
+def extract_project_ids(text: str) -> list[str]:
+    """Extract explicit alphanumeric project IDs (e.g., PRJ-101, SWMP-2023) preserving order."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    def _add(candidate: str) -> None:
+        clean = candidate.strip(".,;:!?()[]{}\"'").upper()
+        if not clean or not any(ch.isdigit() for ch in clean):
+            return
+        prefix = re.split(r"[-_0-9]", clean, maxsplit=1)[0]
+        if prefix in _NON_PROJECT_ID_PREFIXES:
+            return
+        if clean not in seen:
+            seen.add(clean)
+            ordered.append(clean)
+
+    for match in _EXPLICIT_PROJECT_ID_RE.finditer(text):
+        _add(match.group(1))
+    for match in _HYPHEN_PROJECT_ID_RE.finditer(text):
+        _add(match.group(1))
+
+    return ordered
+
+
+def _contains_project_id(text: str, project_id: str) -> bool:
+    """Return True when project_id appears as a distinct token in text (case-insensitive)."""
+    pattern = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(project_id)}(?![A-Za-z0-9_-])", re.IGNORECASE)
+    return bool(pattern.search(text))
 
 
 def _extract_query_terms(question: str) -> list[str]:
@@ -335,12 +381,12 @@ def _expand_with_neighbors(
     return selected
 
 
-def retrieve_relevant_documents(
+def retrieve_with_project_rules(
     session_ids: list[uuid.UUID],
     question: str,
     search_query: str | None = None,
-) -> tuple[list[Document], list[Document], list[PDFSession]]:
-    """Retrieve, fuse (vector + BM25 RRF), and selectively expand chunks in relevance order."""
+) -> tuple[list[Document], list[Document], list[PDFSession], dict[str, object]]:
+    """Retrieve chunks with strict project-ID filtering, verification metadata, and clarification."""
     session_pairs = [
         (sid, pdf_sessions[sid]) for sid in session_ids if sid in pdf_sessions
     ]
@@ -354,16 +400,75 @@ def retrieve_relevant_documents(
     combined_query = (
         f"{question} {effective_query}" if effective_query != question else question
     )
-    exact_terms = _extract_query_terms(combined_query)
-    query_tokens = _tokenize(combined_query, include_stems=True)
-    is_summary = _is_broad_summary_query(question) or _is_broad_summary_query(effective_query)
-    is_multi_session = len(session_pairs) > 1
-    fetch_k = 12 if not is_multi_session else 8
-
     all_chunks: list[Document] = [
         chunk for _, session in session_pairs for chunk in session.chunks
     ]
-    bm25_scores = _compute_bm25_scores(all_chunks, query_tokens)
+
+    requested_ids = extract_project_ids(combined_query)
+    doc_project_ids = extract_project_ids(
+        "\n".join(chunk.page_content for chunk in all_chunks)
+    )
+    doc_project_id_set = set(doc_project_ids)
+
+    # Rule 4: If multiple distinct project records exist and user asks about project(s)
+    # without specifying any project ID (and not asking for a broad list/summary), ask.
+    if (
+        not requested_ids
+        and len(doc_project_ids) >= 2
+        and _PROJECT_MENTION_RE.search(question)
+        and not _BROAD_PROJECT_LIST_RE.search(question)
+        and not _is_broad_summary_query(question)
+    ):
+        sessions_only = [session for _, session in session_pairs]
+        return [], [], sessions_only, {
+            "requested_project_ids": [],
+            "missing_project_ids": [],
+            "available_project_ids": doc_project_ids[:5],
+            "needs_clarification": True,
+        }
+
+    found_ids = [
+        pid
+        for pid in requested_ids
+        if pid in doc_project_id_set
+        or any(_contains_project_id(chunk.page_content, pid) for chunk in all_chunks)
+    ]
+    missing_ids = [pid for pid in requested_ids if pid not in found_ids]
+
+    # Rule 2 & 3 & 6: If explicit project IDs were requested and NONE exist in the PDFs,
+    # return empty context so another project is never substituted.
+    if requested_ids and not found_ids:
+        sessions_only = [session for _, session in session_pairs]
+        return [], [], sessions_only, {
+            "requested_project_ids": requested_ids,
+            "missing_project_ids": missing_ids,
+            "available_project_ids": doc_project_ids[:5],
+            "needs_clarification": False,
+        }
+
+    exact_terms = _extract_query_terms(combined_query)
+    query_tokens = _tokenize(combined_query, include_stems=True)
+    is_summary = (
+        not requested_ids
+        and (_is_broad_summary_query(question) or _is_broad_summary_query(effective_query))
+    )
+    is_multi_session = len(session_pairs) > 1
+    fetch_k = 12 if not is_multi_session else 8
+
+    # When specific project IDs are requested, restrict candidate chunks strictly to
+    # chunks containing one of those IDs (never mixing in unrelated projects).
+    allowed_chunks = (
+        [
+            chunk
+            for chunk in all_chunks
+            if any(_contains_project_id(chunk.page_content, pid) for pid in found_ids)
+        ]
+        if found_ids
+        else all_chunks
+    )
+    allowed_keys = {_doc_key(c) for c in allowed_chunks}
+
+    bm25_scores = _compute_bm25_scores(allowed_chunks, query_tokens)
     max_bm25 = max(bm25_scores.values(), default=0.0)
 
     bm25_ranked_keys = sorted(
@@ -373,8 +478,10 @@ def retrieve_relevant_documents(
 
     candidates: dict[tuple[str, int, str], dict[str, object]] = {}
 
-    def register_doc(doc: Document, fallback_source: str) -> dict[str, object]:
+    def register_doc(doc: Document, fallback_source: str) -> dict[str, object] | None:
         key = _doc_key(doc, fallback_source)
+        if found_ids and key not in allowed_keys:
+            return None
         entry = candidates.get(key)
         if entry is None:
             entry = {
@@ -388,6 +495,8 @@ def retrieve_relevant_documents(
     def ingest_semantic_hits(hits: list[tuple[Document, float]], source_name: str) -> None:
         for rank_idx, (doc, sem_score) in enumerate(hits, start=1):
             entry = register_doc(doc, source_name)
+            if entry is None:
+                continue
             if sem_score > float(entry["sem_score"]):
                 entry["sem_score"] = sem_score
             existing_rank = entry["vec_rank"]
@@ -407,10 +516,15 @@ def retrieve_relevant_documents(
             ingest_semantic_hits(orig_hits, active_session.pdf_name)
         updated_sessions.append(active_session)
 
-    chunk_by_key = {_doc_key(c): c for c in all_chunks}
+    chunk_by_key = {_doc_key(c): c for c in allowed_chunks}
     for key in bm25_ranked_keys[:12]:
         chunk = chunk_by_key.get(key)
         if chunk is not None:
+            register_doc(chunk, str(chunk.metadata.get("source", "")))
+
+    # Ensure every chunk directly containing a requested project ID enters candidate scoring.
+    if found_ids:
+        for chunk in allowed_chunks:
             register_doc(chunk, str(chunk.metadata.get("source", "")))
 
     scored_candidates: list[tuple[Document, float, dict[str, float]]] = []
@@ -430,6 +544,8 @@ def retrieve_relevant_documents(
             rrf += 1.0 / (60.0 + bm25_rank)
 
         bonus = _exact_match_bonus(doc, exact_terms, is_multi_session, question)
+        if found_ids and any(_contains_project_id(doc.page_content, pid) for pid in found_ids):
+            bonus += 1.0
         combined = (rrf * 30.0) + (0.75 * sem_score) + (0.55 * norm_bm25) + bonus
         scored_candidates.append(
             (
@@ -446,9 +562,9 @@ def retrieve_relevant_documents(
 
     scored_candidates.sort(key=lambda item: item[1], reverse=True)
 
-    # Lightweight Cross-Encoder reranking on top hybrid candidates (preserving hybrid score).
+    # Lightweight Cross-Encoder reranking on top hybrid candidates without crushing tables/exact matches.
     if not is_summary and is_reranker_enabled() and len(scored_candidates) > 1:
-        rerank_pool_size = min(10, len(scored_candidates))
+        rerank_pool_size = min(12, len(scored_candidates))
         rerank_pool = scored_candidates[:rerank_pool_size]
         max_hybrid = max((item[1] for item in rerank_pool), default=1.0) or 1.0
         try:
@@ -460,7 +576,11 @@ def retrieve_relevant_documents(
             reranked_pool: list[tuple[Document, float, dict[str, float]]] = []
             for (doc, hybrid_score, parts), prob in zip(rerank_pool, rerank_probs):
                 norm_hybrid = hybrid_score / max_hybrid
-                blended = (0.55 * prob) + (0.45 * norm_hybrid) + (0.20 * parts["bonus"])
+                is_table_or_exact = ("|" in doc.page_content) or (parts["bm25"] >= 0.45) or (parts["bonus"] >= 0.35)
+                if is_table_or_exact:
+                    blended = max(norm_hybrid * 0.75, (0.35 * prob) + (0.65 * norm_hybrid)) + (0.20 * parts["bonus"])
+                else:
+                    blended = (0.45 * prob) + (0.55 * norm_hybrid) + (0.20 * parts["bonus"])
                 updated_parts = {**parts, "rerank": round(prob, 4)}
                 reranked_pool.append((doc, blended, updated_parts))
             reranked_pool.sort(key=lambda item: item[1], reverse=True)
@@ -520,19 +640,40 @@ def retrieve_relevant_documents(
             selected_docs.append(doc)
             total_chars += len(doc.page_content)
     else:
-        primary_limit = 5 if is_multi_session else 4
+        primary_limit = 7 if is_multi_session else 6
         top_score = scored_candidates[0][1] if scored_candidates else 0.0
         primary_docs: list[Document] = []
         for rank_idx, (doc, score, _) in enumerate(scored_candidates[:primary_limit]):
-            # Always keep top 2; gate tail ranks by score ratio to avoid padding weak pages.
-            if rank_idx >= 2 and top_score > 0.0 and score < (top_score * 0.42):
+            # Always keep top 4 hits for multi-part/multi-page recall; gate only weak tail chunks.
+            if rank_idx >= 4 and top_score > 0.0 and score < (top_score * 0.25):
                 continue
             primary_docs.append(doc)
 
         max_chunks = MAX_CONTEXT_CHUNKS
-        selected_docs = _expand_with_neighbors(
-            primary_docs, updated_sessions, exact_terms, max_chunks
-        )
+        if found_ids:
+            # Keep strict project-ID isolation: do not pull neighboring chunks lacking requested IDs.
+            selected_docs = primary_docs[:max_chunks]
+        else:
+            selected_docs = _expand_with_neighbors(
+                primary_docs, updated_sessions, exact_terms, max_chunks
+            )
 
-    # Preserve relevance-descending order (never re-sort by reading order).
+    project_info = {
+        "requested_project_ids": requested_ids,
+        "missing_project_ids": missing_ids,
+        "available_project_ids": doc_project_ids[:5],
+        "needs_clarification": False,
+    }
+    return selected_docs, primary_docs, updated_sessions, project_info
+
+
+def retrieve_relevant_documents(
+    session_ids: list[uuid.UUID],
+    question: str,
+    search_query: str | None = None,
+) -> tuple[list[Document], list[Document], list[PDFSession]]:
+    """Retrieve, fuse (vector + BM25 RRF), and selectively expand chunks in relevance order."""
+    selected_docs, primary_docs, updated_sessions, _ = retrieve_with_project_rules(
+        session_ids, question, search_query=search_query
+    )
     return selected_docs, primary_docs, updated_sessions

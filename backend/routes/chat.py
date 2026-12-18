@@ -41,18 +41,22 @@ def ask_question(
             detail="Upload and process a PDF before asking a question.",
         )
 
-    authorized_docs = db.get_authorized_documents(
+    authorized_meta = db.get_authorized_document_metadata(
         user["id"], [str(sid) for sid in target_ids]
     )
-    authorized_map = {row["id"]: row for row in authorized_docs}
-    valid_ids = [sid for sid in target_ids if str(sid) in authorized_map]
+    authorized_ids = {row["id"] for row in authorized_meta}
+    valid_ids = [sid for sid in target_ids if str(sid) in authorized_ids]
 
-    for sid in valid_ids:
-        if not rag.has_pdf_session(sid):
-            doc_row = authorized_map[str(sid)]
-            raw_bytes = doc_row.get("file_bytes")
-            if isinstance(raw_bytes, (bytes, bytearray)) and raw_bytes:
-                rag.index_pdf(sid, bytes(raw_bytes), str(doc_row["name"]))
+    missing_ids = [str(sid) for sid in valid_ids if not rag.has_pdf_session(sid)]
+    if missing_ids:
+        hydrated_docs = db.get_authorized_documents(user["id"], missing_ids)
+        hydrated_map = {row["id"]: row for row in hydrated_docs}
+        for sid in valid_ids:
+            if not rag.has_pdf_session(sid):
+                doc_row = hydrated_map.get(str(sid))
+                raw_bytes = doc_row.get("file_bytes") if doc_row else None
+                if isinstance(raw_bytes, (bytes, bytearray)) and raw_bytes:
+                    rag.index_pdf(sid, bytes(raw_bytes), str(doc_row["name"]))
 
     history_payload = (
         [{"role": turn.role, "content": turn.content} for turn in request.chat_history]

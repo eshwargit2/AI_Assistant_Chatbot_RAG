@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import os
 import re
+import threading
 import time
 
 try:
@@ -15,6 +16,9 @@ except ImportError:
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
+_USER_CACHE_TTL_SECONDS = 60.0
+_USER_CACHE_LOCK = threading.Lock()
+_VERIFIED_USER_CACHE: dict[tuple[str, str], tuple[float, dict[str, str]]] = {}
 
 
 def _get_token_secret() -> bytes:
@@ -99,6 +103,14 @@ def verify_token(token: str) -> dict[str, str]:
     if not hmac.compare_digest(sig, expected_sig):
         raise PermissionError("Invalid session signature.")
 
+    normalized_email = email.strip().lower()
+    cache_key = (user_id, normalized_email)
+    now = time.monotonic()
+    with _USER_CACHE_LOCK:
+        cached = _VERIFIED_USER_CACHE.get(cache_key)
+        if cached is not None and cached[0] > now:
+            return dict(cached[1])
+
     with db.get_connection() as conn:
         row = conn.execute(
             """
@@ -106,15 +118,20 @@ def verify_token(token: str) -> dict[str, str]:
             FROM users
             WHERE id = %s AND LOWER(email) = %s
             """,
-            (user_id, email.strip().lower()),
+            (user_id, normalized_email),
         ).fetchone()
 
     if row is None:
+        with _USER_CACHE_LOCK:
+            _VERIFIED_USER_CACHE.pop(cache_key, None)
         raise PermissionError("User no longer exists in database.")
 
-    return {
+    user_payload = {
         "id": row["id"],
         "name": row["name"],
         "email": row["email"],
     }
+    with _USER_CACHE_LOCK:
+        _VERIFIED_USER_CACHE[cache_key] = (now + _USER_CACHE_TTL_SECONDS, user_payload)
+    return dict(user_payload)
 

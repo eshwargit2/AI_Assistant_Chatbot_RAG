@@ -1,5 +1,8 @@
 """FastAPI entrypoint for the PDFture.chat AI API, router registration, and static frontend."""
 
+import logging
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -9,9 +12,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 try:
+    from backend.llm import get_local_embeddings
+    from backend.rag import get_reranker, is_reranker_enabled
     from backend.routes import register_routes
 except ImportError:
+    from llm import get_local_embeddings
+    from rag import get_reranker, is_reranker_enabled
     from routes import register_routes
+
+logger = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
@@ -19,7 +28,25 @@ FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 FRONTEND_FILE = FRONTEND_DIST_DIR / "index.html"
 
-app = FastAPI(title="PDFture.chat AI API")
+
+def _warmup_local_models() -> None:
+    """Pre-load local ONNX embeddings and Cross-Encoder in the background at startup."""
+    try:
+        get_local_embeddings().embed_query("warmup")
+        if is_reranker_enabled():
+            get_reranker()._ensure_loaded()
+        logger.info("Local ONNX embedding and reranker models warmed up.")
+    except Exception as exc:
+        logger.debug("Background model warmup skipped: %s", exc)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    threading.Thread(target=_warmup_local_models, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="PDFture.chat AI API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

@@ -117,11 +117,13 @@ def clean_answer(answer: str) -> str:
 def extract_response_text(content: object) -> str:
     """Extract plain text from string or structured Gemini message content."""
     if isinstance(content, list):
-        return "\n".join(
+        parts = [
             item["text"]
             for item in content
             if isinstance(item, dict)
             and item.get("type") == "text"
             and isinstance(item.get("text"), str)
-        )
+        ]
+        # Gemini splits streaming/structured text mid-sentence without trailing spaces.
+        return "".join(parts)
     return str(content)

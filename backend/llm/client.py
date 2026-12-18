@@ -1,4 +1,4 @@
-"""Gemini API key configuration, local BGE fallback, and cached LLM/embedding clients."""
+"""Gemini API key configuration, fast local BGE embeddings, and cached LLM clients."""
 
 import logging
 import os
@@ -20,14 +20,18 @@ logger = logging.getLogger(__name__)
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BACKEND_DIR.parent
 
-EMBEDDING_MODEL = "models/gemini-embedding-001"
-CHAT_MODEL = os.getenv("GEMINI_CHAT_MODEL", "").strip() or "gemini-3.5-flash-lite"
-
 
 def _read_env() -> None:
     """Load backend/.env and project .env files."""
     load_dotenv(BACKEND_DIR / ".env", override=True)
     load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+
+_read_env()
+
+EMBEDDING_MODEL = "models/gemini-embedding-001"
+CHAT_MODEL = os.getenv("GEMINI_CHAT_MODEL", "").strip() or "gemini-3.1-flash-lite"
+MAX_OUTPUT_TOKENS = int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1536") or "1536")
 
 
 def _read_api_key() -> str:
@@ -37,12 +41,12 @@ def _read_api_key() -> str:
 
 
 def get_embedding_provider() -> str:
-    """Return configured embedding provider mode: 'auto', 'local', or 'gemini'."""
+    """Return configured embedding provider mode: 'local' (default), 'auto', or 'gemini'."""
     _read_env()
-    mode = os.getenv("EMBEDDING_PROVIDER", "auto").strip().lower()
+    mode = os.getenv("EMBEDDING_PROVIDER", "local").strip().lower()
     if mode in {"auto", "local", "gemini"}:
         return mode
-    return "auto"
+    return "local"
 
 
 def is_api_key_configured() -> bool:
@@ -95,7 +99,7 @@ def _build_gemini_embeddings(api_key: str) -> GoogleGenerativeAIEmbeddings:
 
 
 def get_embeddings() -> Embeddings:
-    """Return configured embedding model (Gemini when configured/allowed, or local BGE)."""
+    """Return configured embedding model (fast local BGE by default, or Gemini if selected)."""
     provider = get_embedding_provider()
     if provider == "local":
         return get_local_embeddings()
@@ -107,15 +111,21 @@ def get_embeddings() -> Embeddings:
     return get_local_embeddings()
 
 
-@lru_cache(maxsize=2)
-def _build_llm(api_key: str) -> ChatGoogleGenerativeAI:
+@lru_cache(maxsize=4)
+def _build_llm(api_key: str, max_tokens: int) -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(
         model=CHAT_MODEL,
         google_api_key=api_key,
         temperature=0.0,
+        max_output_tokens=max_tokens,
     )
 
 
 def get_llm() -> ChatGoogleGenerativeAI:
-    """Return a cached Gemini chat model for the active API key."""
-    return _build_llm(get_api_key())
+    """Return a cached Gemini chat model for grounded answer generation."""
+    return _build_llm(get_api_key(), MAX_OUTPUT_TOKENS)
+
+
+def get_fast_llm() -> ChatGoogleGenerativeAI:
+    """Return a cached low-token Gemini chat model for fast query rewriting."""
+    return _build_llm(get_api_key(), 128)

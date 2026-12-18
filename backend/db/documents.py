@@ -125,6 +125,24 @@ def get_user_document_file(
     return {"id": row["id"], "name": row["name"], "file_bytes": bytes(row["file_bytes"])}
 
 
+def get_authorized_document_metadata(
+    user_id: str, doc_ids: list[str]
+) -> list[dict[str, str]]:
+    """Fetch owned PDF IDs and names (without file_bytes) for fast session checks."""
+    if not doc_ids:
+        return []
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, name
+            FROM pdf_documents
+            WHERE user_id = %s AND id = ANY(%s)
+            """,
+            (user_id, doc_ids),
+        ).fetchall()
+    return [{"id": str(row["id"]), "name": str(row["name"])} for row in rows]
+
+
 def get_authorized_documents(
     user_id: str, doc_ids: list[str]
 ) -> list[dict[str, object]]:

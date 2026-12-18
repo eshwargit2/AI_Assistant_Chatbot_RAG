@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .calculator import compute_numeric_verification
 from .monitoring import TokenUsage, log_pipeline_event
-from .retrieval import retrieve_relevant_documents
+from .retrieval import retrieve_with_project_rules
 
 try:
     from ..llm import contextualize_question, generate_answer_with_metadata
@@ -44,6 +44,10 @@ class RagState(TypedDict, total=False):
     documents: list[Document]
     primary_documents: list[Document]
     fallback_filename: str
+    requested_project_ids: list[str]
+    missing_project_ids: list[str]
+    available_project_ids: list[str]
+    needs_clarification: bool
     answer: str
     sources: list[int]
     source_citations: list[dict[str, object]]
@@ -251,7 +255,7 @@ def retrieve_node(state: RagState) -> RagState:
         if chat_history
         else question
     )
-    documents, primary_documents, sessions = retrieve_relevant_documents(
+    documents, primary_documents, sessions, project_info = retrieve_with_project_rules(
         state["session_ids"], question, search_query=search_query
     )
     retrieve_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
@@ -274,6 +278,10 @@ def retrieve_node(state: RagState) -> RagState:
         "documents": documents,
         "primary_documents": primary_documents,
         "fallback_filename": fallback_filename,
+        "requested_project_ids": list(project_info.get("requested_project_ids") or []),
+        "missing_project_ids": list(project_info.get("missing_project_ids") or []),
+        "available_project_ids": list(project_info.get("available_project_ids") or []),
+        "needs_clarification": bool(project_info.get("needs_clarification", False)),
         "sources": sources,
         "source_citations": source_citations,
         "metrics": existing_metrics,
@@ -294,11 +302,29 @@ def generate_node(state: RagState) -> RagState:
     t_start = time.perf_counter()
     documents = state["documents"]
     calculations = compute_numeric_verification(state["question"], documents)
+    requested_ids = list(state.get("requested_project_ids") or [])
+    missing_ids = list(state.get("missing_project_ids") or [])
+    project_constraints = ""
+    if requested_ids:
+        project_constraints = (
+            "Strict Project ID Filter:\n"
+            f"- Requested project IDs: {', '.join(requested_ids)}\n"
+            "- Answer ONLY using records for those requested project IDs. Never substitute another project.\n"
+        )
+        if missing_ids:
+            project_constraints += (
+                f"- Missing project IDs NOT found in the uploaded documents: {', '.join(missing_ids)}. "
+                "Clearly state that those project record(s) were not found.\n"
+            )
+        project_constraints += "\n"
+
     answer, usage = generate_answer_with_metadata(
         state["question"],
         documents,
         chat_history=state.get("chat_history"),
         calculations=calculations,
+        project_constraints=project_constraints,
+        requested_project_ids=requested_ids or None,
     )
     generate_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
 
@@ -348,10 +374,38 @@ def generate_node(state: RagState) -> RagState:
 
 
 def fallback_node(state: RagState) -> RagState:
-    """LangGraph node: return a standard fallback when no chunks matched."""
+    """LangGraph node: return project clarification, missing-ID notice, or standard fallback."""
     metrics = dict(state.get("metrics") or {})
     metrics["generate_ms"] = 0.0
     metrics["tokens"] = TokenUsage().to_dict()
+
+    if state.get("needs_clarification"):
+        available = list(state.get("available_project_ids") or [])
+        examples = f" (for example: {', '.join(available[:3])})" if available else ""
+        msg = (
+            f"Could you please clarify which project ID(s) you mean{examples}? "
+            "Please provide the exact project ID(s) so I can retrieve the right project details."
+        )
+        return {
+            "answer": msg,
+            "sources": [],
+            "source_citations": [],
+            "metrics": metrics,
+        }
+
+    missing_ids = list(state.get("missing_project_ids") or [])
+    if missing_ids:
+        msg = (
+            f"I'm sorry, the requested project record(s) ({', '.join(missing_ids)}) "
+            "were not found in the uploaded document. Please check the project ID and try again."
+        )
+        return {
+            "answer": msg,
+            "sources": [],
+            "source_citations": [],
+            "metrics": metrics,
+        }
+
     return {
         "answer": NO_ANSWER_TEXT,
         "sources": [],

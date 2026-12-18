@@ -22,7 +22,7 @@ from .generator import (
 )
 from .ocr import detect_ocr_backend, extract_page_text_with_ocr, is_page_sparse
 from .reranker import LocalCrossEncoderReranker, get_reranker, is_reranker_enabled
-from .retrieval import retrieve_relevant_documents
+from .retrieval import extract_project_ids, retrieve_relevant_documents, retrieve_with_project_rules
 
 __all__ = [
     "CHUNK_OVERLAP",
@@ -37,6 +37,7 @@ __all__ = [
     "delete_pdf_session",
     "detect_ocr_backend",
     "extract_page_text_with_ocr",
+    "extract_project_ids",
     "get_reranker",
     "has_pdf_session",
     "index_pdf",
@@ -47,6 +48,7 @@ __all__ = [
     "rag_graph",
     "reindex_session_local",
     "retrieve_relevant_documents",
+    "retrieve_with_project_rules",
     "run_rag_pipeline",
     "safe_eval_math",
     "split_documents",

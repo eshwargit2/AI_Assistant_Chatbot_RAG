@@ -10,6 +10,7 @@ from .conversations import (
 from .documents import (
     clear_user_documents,
     delete_user_document,
+    get_authorized_document_metadata,
     get_authorized_documents,
     get_user_document_file,
     list_user_documents,
@@ -21,6 +22,7 @@ __all__ = [
     "clear_user_documents",
     "delete_user_conversation",
     "delete_user_document",
+    "get_authorized_document_metadata",
     "get_authorized_documents",
     "get_connection",
     "get_database_url",
