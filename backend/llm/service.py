@@ -1,6 +1,7 @@
 """High-level Gemini LLM operations for query contextualization and grounded Q&A."""
 
 import logging
+import re
 import time
 
 from fastapi import HTTPException
@@ -16,6 +17,39 @@ from .prompts import (
 )
 
 logger = logging.getLogger(__name__)
+
+_LEADING_GREETING_RE = re.compile(
+    r"^(?:hello|hi|hey|greetings|good\s+(?:morning|afternoon|evening))[!,.\s]+",
+    re.IGNORECASE,
+)
+_UNAVAILABLE_PREFIX = "i'm sorry, but i couldn't find the requested information"
+
+_FIRST_TURN_GREETING_RULE = (
+    "This is the first message in this conversation. Start your answer with a brief, "
+    "friendly 'Hello! ' before your response, unless the requested information is "
+    "unavailable (in which case respond ONLY with the exact unavailable fallback message)."
+)
+_FOLLOWUP_GREETING_RULE = (
+    "This is a follow-up message in an ongoing conversation. Do NOT include any greeting "
+    "(such as 'Hello', 'Hi', 'Hey', or 'Good morning')—answer the question directly."
+)
+
+
+def _enforce_greeting_rule(answer: str, is_first_turn: bool) -> str:
+    """Ensure a greeting appears only on the first turn of a conversation."""
+    clean = answer.strip()
+    if not clean or clean.lower().startswith(_UNAVAILABLE_PREFIX):
+        return clean
+
+    if is_first_turn:
+        if not _LEADING_GREETING_RE.match(clean):
+            return f"Hello! {clean}"
+        return clean
+
+    stripped = _LEADING_GREETING_RE.sub("", clean).lstrip()
+    if stripped:
+        return stripped[0].upper() + stripped[1:]
+    return clean
 
 
 def _format_doc_header(document: Document) -> str:
@@ -82,6 +116,8 @@ def generate_answer_with_metadata(
         for document in documents
     )
     history_text = format_chat_history(chat_history)
+    is_first_turn = history_text == "None"
+    greeting_rule = _FIRST_TURN_GREETING_RULE if is_first_turn else _FOLLOWUP_GREETING_RULE
     calc_block = calculations or ""
     t0 = time.perf_counter()
     try:
@@ -91,6 +127,7 @@ def generate_answer_with_metadata(
                 "question": question,
                 "history": history_text,
                 "calculations": calc_block,
+                "greeting_rule": greeting_rule,
             }
         )
     except HTTPException:
@@ -111,7 +148,8 @@ def generate_answer_with_metadata(
         tokens["output_tokens"],
         tokens["total_tokens"],
     )
-    return clean_answer(extract_response_text(response.content)), tokens
+    cleaned = clean_answer(extract_response_text(response.content))
+    return _enforce_greeting_rule(cleaned, is_first_turn), tokens
 
 
 def generate_answer(
