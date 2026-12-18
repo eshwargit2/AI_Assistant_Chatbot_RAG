@@ -687,10 +687,13 @@ export function WorkspaceProvider({ children }) {
   )
 
   const fetchAndAppendAnswer = useCallback(
-    async (convId, questionText) => {
+    async (convId, questionText, targetSessionIds = null) => {
       setIsAsking(true)
       try {
-        const sessionIds = accessibleDocuments.map((d) => d.id)
+        const sessionIds =
+          Array.isArray(targetSessionIds) && targetSessionIds.length > 0
+            ? targetSessionIds
+            : accessibleDocuments.map((d) => d.id)
         const priorConv = conversationsRef.current.find((c) => c.id === convId)
         const chatHistory = (priorConv?.messages ?? [])
           .slice(0, -1)
@@ -771,7 +774,7 @@ export function WorkspaceProvider({ children }) {
   )
 
   const sendQuestion = useCallback(
-    async (text) => {
+    async (text, targetSessionIds = null) => {
       if (isAsking) return
       setNotice(null)
       if (!accessibleDocuments.length) {
@@ -822,7 +825,7 @@ export function WorkspaceProvider({ children }) {
       setConversations(conversationsRef.current)
       syncConversationApi(nextConv).catch(() => {})
 
-      await fetchAndAppendAnswer(convId, text)
+      await fetchAndAppendAnswer(convId, text, targetSessionIds)
     },
     [accessibleDocuments, activeConversation, isAsking, fetchAndAppendAnswer],
   )

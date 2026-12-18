@@ -67,5 +67,6 @@ def ask_question(
         "sources": result["sources"],
         "source_citations": result["source_citations"],
         "filename": result["fallback_filename"],
+        "metrics": result.get("metrics") or {},
     }
 

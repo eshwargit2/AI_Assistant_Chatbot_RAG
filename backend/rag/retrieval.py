@@ -1,17 +1,27 @@
-"""Hybrid retrieval combining vector similarity, BM25 lexical scoring, RRF, and neighbor expansion."""
+"""Hybrid retrieval combining vector similarity, BM25 lexical scoring, RRF, and selective neighbor expansion."""
 
+import logging
 import math
 import re
+import time
 import uuid
 from collections import Counter
 
 from fastapi import HTTPException
 from langchain_core.documents import Document
 
-from .embedding import PDFSession, pdf_sessions
+from .embedding import PDFSession, pdf_sessions, reindex_session_local
+from .reranker import get_reranker, is_reranker_enabled
 
-MAX_CONTEXT_CHUNKS = 10
-MAX_SUMMARY_CHUNKS = 12
+try:
+    from ..llm import get_embedding_provider, is_quota_or_network_error
+except ImportError:
+    from llm import get_embedding_provider, is_quota_or_network_error
+
+logger = logging.getLogger(__name__)
+
+MAX_CONTEXT_CHUNKS = 5
+MAX_SUMMARY_CHUNKS = 10
 MAX_CONTEXT_CHARS = 14000
 
 STOPWORDS = {
@@ -100,7 +110,8 @@ def _is_broad_summary_query(question: str) -> bool:
 
 def _doc_key(doc: Document, fallback_source: str = "") -> tuple[str, int, str]:
     source = str(doc.metadata.get("source") or fallback_source)
-    page = int(doc.metadata.get("page", 0))
+    raw_page = doc.metadata.get("page")
+    page = raw_page if isinstance(raw_page, int) else -1
     return (source, page, doc.page_content[:160])
 
 
@@ -110,14 +121,24 @@ def _exact_match_bonus(
     is_multi_session: bool,
     raw_query: str,
 ) -> float:
-    """Reward exact numeric/identifier matches, query bigrams, and explicit filename mentions."""
+    """Reward query term coverage, exact numeric matches, bigrams, and filename mentions."""
     if not exact_terms:
         return 0.0
 
     text_lower = doc.page_content.lower()
     word_set = set(_TOKEN_RE.findall(text_lower))
+    stemmed_word_set = {_normalize_stem(w) for w in word_set}
 
     bonus = 0.0
+
+    # Reward passages covering a larger fraction of distinct query concepts.
+    matched_terms = sum(
+        1
+        for t in exact_terms
+        if t in word_set or _normalize_stem(t) in stemmed_word_set or t in text_lower
+    )
+    bonus += 0.30 * (matched_terms / len(exact_terms))
+
     numeric_terms = [t for t in exact_terms if any(ch.isdigit() for ch in t)]
     if numeric_terms:
         num_hits = sum(1 for t in numeric_terms if t in word_set or t in text_lower)
@@ -189,13 +210,12 @@ def _compute_bm25_scores(
     return scores
 
 
-def _fetch_session_candidates(
+def _query_vector_store(
     session: PDFSession,
     question: str,
-    fetch_k: int,
+    limit: int,
 ) -> list[tuple[Document, float]]:
-    """Fetch semantic candidates from Chroma, falling back to basic retriever if mocked."""
-    limit = min(fetch_k, max(1, session.chunk_count))
+    """Run vector similarity search on a session's Chroma store."""
     search_fn = getattr(session.vector_db, "similarity_search_with_score", None)
     if callable(search_fn):
         raw_results = search_fn(question, k=limit)
@@ -224,12 +244,36 @@ def _fetch_session_candidates(
     ]
 
 
+def _fetch_session_candidates(
+    session_id: uuid.UUID,
+    session: PDFSession,
+    question: str,
+    fetch_k: int,
+) -> tuple[list[tuple[Document, float]], PDFSession]:
+    """Fetch semantic candidates from Chroma, re-indexing locally if API quota is hit."""
+    limit = min(fetch_k, max(1, session.chunk_count))
+    try:
+        return _query_vector_store(session, question, limit), session
+    except Exception as error:
+        if get_embedding_provider() == "auto" and is_quota_or_network_error(error):
+            logger.warning(
+                "Query embedding failed for '%s' (%s); re-indexing session with local BGE embeddings.",
+                session.pdf_name,
+                error,
+            )
+            reindexed = reindex_session_local(session_id)
+            if reindexed is not None:
+                return _query_vector_store(reindexed, question, limit), reindexed
+        raise
+
+
 def _expand_with_neighbors(
     primary_docs: list[Document],
     sessions: list[PDFSession],
+    exact_terms: list[str],
     max_chunks: int,
 ) -> list[Document]:
-    """Expand top hits with adjacent chunks from the same PDF within budget."""
+    """Append high-value adjacent chunks after primary hits while preserving relevance order."""
     chunk_lookup: dict[tuple[str, int], Document] = {}
     for session in sessions:
         for chunk in session.chunks:
@@ -257,19 +301,36 @@ def _expand_with_neighbors(
         total_chars += doc_len
         return True
 
+    # Keep primary hits first in strict descending relevance order.
     for doc in primary_docs:
         try_add(doc)
 
-    expand_count = 4 if len(sessions) == 1 else 3
-    for doc in primary_docs[:expand_count]:
+    # Expand only top 2 hits, and only add neighbors that share the same page or >= 2 query terms.
+    query_term_set = set(exact_terms)
+    for doc in primary_docs[:2]:
+        if len(selected) >= max_chunks:
+            break
         idx = doc.metadata.get("chunk_index")
         src = str(doc.metadata.get("source") or "")
+        parent_page = doc.metadata.get("page")
         if not isinstance(idx, int):
             continue
         for neighbor_idx in (idx - 1, idx + 1):
+            if len(selected) >= max_chunks:
+                break
             neighbor = chunk_lookup.get((src, neighbor_idx))
-            if neighbor is not None:
-                try_add(neighbor)
+            if neighbor is None:
+                continue
+            same_page = (
+                isinstance(parent_page, int)
+                and neighbor.metadata.get("page") == parent_page
+            )
+            if not same_page and query_term_set:
+                neighbor_words = set(_TOKEN_RE.findall(neighbor.page_content.lower()))
+                overlap_count = sum(1 for t in query_term_set if t in neighbor_words)
+                if overlap_count < 2:
+                    continue
+            try_add(neighbor)
 
     return selected
 
@@ -279,11 +340,11 @@ def retrieve_relevant_documents(
     question: str,
     search_query: str | None = None,
 ) -> tuple[list[Document], list[Document], list[PDFSession]]:
-    """Retrieve, fuse (vector + BM25 RRF), and neighbor-expand chunks."""
-    sessions = [
-        pdf_sessions[sid] for sid in session_ids if sid in pdf_sessions
+    """Retrieve, fuse (vector + BM25 RRF), and selectively expand chunks in relevance order."""
+    session_pairs = [
+        (sid, pdf_sessions[sid]) for sid in session_ids if sid in pdf_sessions
     ]
-    if not sessions:
+    if not session_pairs:
         raise HTTPException(
             status_code=409,
             detail="Upload and process a PDF before asking a question.",
@@ -296,11 +357,11 @@ def retrieve_relevant_documents(
     exact_terms = _extract_query_terms(combined_query)
     query_tokens = _tokenize(combined_query, include_stems=True)
     is_summary = _is_broad_summary_query(question) or _is_broad_summary_query(effective_query)
-    is_multi_session = len(sessions) > 1
-    fetch_k = 15 if not is_multi_session else 10
+    is_multi_session = len(session_pairs) > 1
+    fetch_k = 12 if not is_multi_session else 8
 
     all_chunks: list[Document] = [
-        chunk for session in sessions for chunk in session.chunks
+        chunk for _, session in session_pairs for chunk in session.chunks
     ]
     bm25_scores = _compute_bm25_scores(all_chunks, query_tokens)
     max_bm25 = max(bm25_scores.values(), default=0.0)
@@ -333,24 +394,26 @@ def retrieve_relevant_documents(
             if existing_rank is None or rank_idx < int(existing_rank):
                 entry["vec_rank"] = rank_idx
 
-    for session in sessions:
-        ingest_semantic_hits(
-            _fetch_session_candidates(session, effective_query, fetch_k),
-            session.pdf_name,
+    updated_sessions: list[PDFSession] = []
+    for sid, session in session_pairs:
+        sem_hits, active_session = _fetch_session_candidates(
+            sid, session, effective_query, fetch_k
         )
+        ingest_semantic_hits(sem_hits, active_session.pdf_name)
         if effective_query != question:
-            ingest_semantic_hits(
-                _fetch_session_candidates(session, question, max(5, fetch_k // 2)),
-                session.pdf_name,
+            orig_hits, active_session = _fetch_session_candidates(
+                sid, active_session, question, max(5, fetch_k // 2)
             )
+            ingest_semantic_hits(orig_hits, active_session.pdf_name)
+        updated_sessions.append(active_session)
 
     chunk_by_key = {_doc_key(c): c for c in all_chunks}
-    for key in bm25_ranked_keys[:15]:
+    for key in bm25_ranked_keys[:12]:
         chunk = chunk_by_key.get(key)
         if chunk is not None:
             register_doc(chunk, str(chunk.metadata.get("source", "")))
 
-    scored_candidates: list[tuple[Document, float]] = []
+    scored_candidates: list[tuple[Document, float, dict[str, float]]] = []
     for key, entry in candidates.items():
         doc = entry["doc"]
         assert isinstance(doc, Document)
@@ -367,12 +430,65 @@ def retrieve_relevant_documents(
             rrf += 1.0 / (60.0 + bm25_rank)
 
         bonus = _exact_match_bonus(doc, exact_terms, is_multi_session, question)
-        combined = (rrf * 30.0) + (0.65 * sem_score) + (0.45 * norm_bm25) + bonus
-        scored_candidates.append((doc, combined))
+        combined = (rrf * 30.0) + (0.75 * sem_score) + (0.55 * norm_bm25) + bonus
+        scored_candidates.append(
+            (
+                doc,
+                combined,
+                {
+                    "sem": round(sem_score, 4),
+                    "bm25": round(norm_bm25, 4),
+                    "rrf": round(rrf * 30.0, 4),
+                    "bonus": round(bonus, 4),
+                },
+            )
+        )
+
+    scored_candidates.sort(key=lambda item: item[1], reverse=True)
+
+    # Lightweight Cross-Encoder reranking on top hybrid candidates (preserving hybrid score).
+    if not is_summary and is_reranker_enabled() and len(scored_candidates) > 1:
+        rerank_pool_size = min(10, len(scored_candidates))
+        rerank_pool = scored_candidates[:rerank_pool_size]
+        max_hybrid = max((item[1] for item in rerank_pool), default=1.0) or 1.0
+        try:
+            t_rerank = time.perf_counter()
+            rerank_probs = get_reranker().score_pairs(
+                effective_query, [item[0] for item in rerank_pool]
+            )
+            rerank_ms = (time.perf_counter() - t_rerank) * 1000.0
+            reranked_pool: list[tuple[Document, float, dict[str, float]]] = []
+            for (doc, hybrid_score, parts), prob in zip(rerank_pool, rerank_probs):
+                norm_hybrid = hybrid_score / max_hybrid
+                blended = (0.55 * prob) + (0.45 * norm_hybrid) + (0.20 * parts["bonus"])
+                updated_parts = {**parts, "rerank": round(prob, 4)}
+                reranked_pool.append((doc, blended, updated_parts))
+            reranked_pool.sort(key=lambda item: item[1], reverse=True)
+            scored_candidates = reranked_pool + scored_candidates[rerank_pool_size:]
+            logger.info("Cross-Encoder reranked %d candidates in %.1f ms", rerank_pool_size, rerank_ms)
+        except Exception as exc:
+            logger.warning("Cross-Encoder reranker skipped due to error: %s", exc)
+
+    for rank_idx, (doc, score, parts) in enumerate(scored_candidates[:6], start=1):
+        raw_page = doc.metadata.get("page")
+        page_disp = raw_page + 1 if isinstance(raw_page, int) else "?"
+        logger.info(
+            "Retrieval rank=%d source=%s page=%s chunk=%s combined=%.4f (sem=%.4f bm25=%.4f rrf=%.4f bonus=%.4f rerank=%.4f)",
+            rank_idx,
+            doc.metadata.get("source", "?"),
+            page_disp,
+            doc.metadata.get("chunk_index", "?"),
+            score,
+            parts["sem"],
+            parts["bm25"],
+            parts["rrf"],
+            parts["bonus"],
+            parts.get("rerank", 0.0),
+        )
 
     summary_samples: list[Document] = []
     if is_summary:
-        for session in sessions:
+        for session in updated_sessions:
             if not session.chunks:
                 continue
             total = len(session.chunks)
@@ -386,17 +502,15 @@ def retrieve_relevant_documents(
             for idx in sample_indices:
                 summary_samples.append(session.chunks[idx])
 
-    scored_candidates.sort(key=lambda item: item[1], reverse=True)
-
-    primary_limit = 8 if is_summary else 6
-    primary_docs = [doc for doc, _ in scored_candidates[:primary_limit]]
-
-    max_chunks = MAX_SUMMARY_CHUNKS if is_summary else MAX_CONTEXT_CHUNKS
     if is_summary:
+        primary_limit = 8
+        primary_docs = [doc for doc, _, _ in scored_candidates[:primary_limit]]
+        max_chunks = MAX_SUMMARY_CHUNKS
         selected_docs: list[Document] = []
         seen_keys: set[tuple[str, int, str]] = set()
         total_chars = 0
-        for doc in summary_samples + primary_docs:
+        # Keep top scored chunks first, then add spaced summary samples within budget.
+        for doc in primary_docs + summary_samples:
             key = _doc_key(doc)
             if key in seen_keys or len(selected_docs) >= max_chunks:
                 continue
@@ -406,16 +520,19 @@ def retrieve_relevant_documents(
             selected_docs.append(doc)
             total_chars += len(doc.page_content)
     else:
-        selected_docs = _expand_with_neighbors(primary_docs, sessions, max_chunks)
+        primary_limit = 5 if is_multi_session else 4
+        top_score = scored_candidates[0][1] if scored_candidates else 0.0
+        primary_docs: list[Document] = []
+        for rank_idx, (doc, score, _) in enumerate(scored_candidates[:primary_limit]):
+            # Always keep top 2; gate tail ranks by score ratio to avoid padding weak pages.
+            if rank_idx >= 2 and top_score > 0.0 and score < (top_score * 0.42):
+                continue
+            primary_docs.append(doc)
 
-    def _doc_sort_key(d: Document) -> tuple[str, int, int]:
-        return (
-            str(d.metadata.get("source", "")),
-            int(d.metadata.get("page", 0)),
-            int(d.metadata.get("chunk_index", 0)),
+        max_chunks = MAX_CONTEXT_CHUNKS
+        selected_docs = _expand_with_neighbors(
+            primary_docs, updated_sessions, exact_terms, max_chunks
         )
 
-    primary_docs.sort(key=_doc_sort_key)
-    selected_docs.sort(key=_doc_sort_key)
-    return selected_docs, primary_docs, sessions
-
+    # Preserve relevance-descending order (never re-sort by reading order).
+    return selected_docs, primary_docs, updated_sessions

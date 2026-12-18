@@ -40,10 +40,20 @@ async def upload_pdf(
             raise HTTPException(status_code=415, detail="Please upload a PDF file.")
 
         pdf_bytes = await file.read(MAX_PDF_BYTES + 1)
+        if not pdf_bytes:
+            raise HTTPException(
+                status_code=422,
+                detail="The uploaded PDF file is empty.",
+            )
         if len(pdf_bytes) > MAX_PDF_BYTES:
             raise HTTPException(
                 status_code=413,
                 detail="The PDF is too large. Maximum upload size is 20 MB.",
+            )
+        if not pdf_bytes.lstrip().startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=415,
+                detail="Invalid PDF file content. Please upload a valid PDF document.",
             )
 
         indexed = rag.index_pdf(session_id, pdf_bytes, filename)

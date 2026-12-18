@@ -1,6 +1,7 @@
-"""PDF text extraction, table preservation, edge cleanup, and thumbnail rendering."""
+"""PDF text extraction, structured table preservation, selective OCR, edge cleanup, and thumbnail rendering."""
 
 import base64
+import logging
 import re
 from collections import Counter
 
@@ -8,11 +9,15 @@ import pymupdf
 from fastapi import HTTPException
 from langchain_core.documents import Document
 
+from .ocr import detect_ocr_backend, extract_page_text_with_ocr, is_page_sparse
+
+logger = logging.getLogger(__name__)
+
 _LIST_START_RE = re.compile(r"^(?:[-*+•]|\d+[.)]|[a-zA-Z][.)])\s+")
 
 
 def _format_table_rows(rows: list[list[str | None]]) -> str:
-    """Convert extracted PDF table cells into pipe-delimited rows."""
+    """Convert extracted PDF table cells into header-aligned pipe-delimited rows."""
     cleaned_rows: list[list[str]] = []
     for row in rows:
         cells = [re.sub(r"\s+", " ", str(cell or "")).strip() for cell in row]
@@ -22,19 +27,30 @@ def _format_table_rows(rows: list[list[str | None]]) -> str:
     if len(cleaned_rows) < 2:
         return ""
 
+    max_cols = max(len(r) for r in cleaned_rows)
     non_empty_cols = [
         col_idx
-        for col_idx in range(max(len(r) for r in cleaned_rows))
+        for col_idx in range(max_cols)
         if any(col_idx < len(r) and r[col_idx] for r in cleaned_rows)
     ]
     if len(non_empty_cols) < 2:
         return ""
 
-    lines = [
-        " | ".join(r[c] if c < len(r) else "" for c in non_empty_cols).strip(" |")
-        for r in cleaned_rows
+    # Forward-fill empty merged header cells across the first row when appropriate.
+    header_cells = [
+        cleaned_rows[0][c] if c < len(cleaned_rows[0]) else ""
+        for c in non_empty_cols
     ]
-    return "\n".join(line for line in lines if line)
+    formatted_lines = [" | ".join(header_cells).strip(" |")]
+    formatted_lines.append(" | ".join("---" for _ in non_empty_cols))
+
+    for row in cleaned_rows[1:]:
+        row_cells = [row[c] if c < len(row) else "" for c in non_empty_cols]
+        line = " | ".join(row_cells).strip(" |")
+        if line:
+            formatted_lines.append(line)
+
+    return "\n".join(formatted_lines)
 
 
 def _bbox_overlap_ratio(
@@ -147,18 +163,20 @@ def _extract_page_text(page: pymupdf.Page) -> str:
     return "\n\n".join(segments).strip()
 
 
-def _strip_repeated_edge_lines(pages: list[tuple[int, str]]) -> list[tuple[int, str]]:
+def _strip_repeated_edge_lines(
+    pages: list[tuple[int, str, str]],
+) -> list[tuple[int, str, str]]:
     """Remove identical boilerplate header/footer lines repeated across most pages."""
     if len(pages) < 3:
         return pages
 
     top_counts: Counter[str] = Counter()
     bottom_counts: Counter[str] = Counter()
-    split_pages: list[tuple[int, list[str]]] = []
+    split_pages: list[tuple[int, list[str], str]] = []
 
-    for page_num, text in pages:
+    for page_num, text, method in pages:
         lines = [ln for ln in text.splitlines() if ln.strip()]
-        split_pages.append((page_num, lines))
+        split_pages.append((page_num, lines, method))
         if lines:
             if len(lines[0]) <= 100:
                 top_counts[lines[0].strip()] += 1
@@ -172,20 +190,20 @@ def _strip_repeated_edge_lines(pages: list[tuple[int, str]]) -> list[tuple[int, 
     if not repeated_tops and not repeated_bottoms:
         return pages
 
-    cleaned_pages: list[tuple[int, str]] = []
-    for page_num, lines in split_pages:
+    cleaned_pages: list[tuple[int, str, str]] = []
+    for page_num, lines, method in split_pages:
         if lines and lines[0].strip() in repeated_tops:
             lines = lines[1:]
         if lines and lines[-1].strip() in repeated_bottoms:
             lines = lines[:-1]
         joined = "\n".join(lines).strip()
         if joined:
-            cleaned_pages.append((page_num, joined))
+            cleaned_pages.append((page_num, joined, method))
     return cleaned_pages
 
 
 def load_pdf(pdf_bytes: bytes, filename: str) -> tuple[list[Document], str | None]:
-    """Extract sorted, table-aware cleaned text from each page and render a page-1 thumbnail."""
+    """Extract table-aware cleaned text (with selective OCR fallback) and a page-1 thumbnail."""
     try:
         pdf_document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     except (pymupdf.FileDataError, RuntimeError, ValueError) as error:
@@ -193,8 +211,11 @@ def load_pdf(pdf_bytes: bytes, filename: str) -> tuple[list[Document], str | Non
             status_code=422, detail="The uploaded file is not a readable PDF."
         ) from error
 
-    extracted_pages: list[tuple[int, str]] = []
+    extracted_pages: list[tuple[int, str, str]] = []
     thumbnail: str | None = None
+    ocr_pages = 0
+    sparse_unprocessed = 0
+
     try:
         if len(pdf_document) > 0:
             first_page = pdf_document[0]
@@ -208,18 +229,51 @@ def load_pdf(pdf_bytes: bytes, filename: str) -> tuple[list[Document], str | Non
 
         for page_number, page in enumerate(pdf_document):
             cleaned = _extract_page_text(page)
+            method = "text"
+
+            if is_page_sparse(page, cleaned):
+                ocr_raw, ocr_backend = extract_page_text_with_ocr(page)
+                if ocr_raw:
+                    ocr_cleaned = _clean_page_text(ocr_raw)
+                    if len(ocr_cleaned) > len(cleaned):
+                        cleaned = ocr_cleaned
+                        method = f"ocr:{ocr_backend}"
+                        ocr_pages += 1
+                elif not cleaned:
+                    sparse_unprocessed += 1
+
             if cleaned:
-                extracted_pages.append((page_number, cleaned))
+                extracted_pages.append((page_number, cleaned, method))
     finally:
         pdf_document.close()
 
+    if not extracted_pages and sparse_unprocessed > 0 and detect_ocr_backend() is None:
+        logger.warning(
+            "Scanned PDF '%s' has %d sparse/image pages and no OCR engine is installed.",
+            filename,
+            sparse_unprocessed,
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "No readable text found. This PDF appears to contain scanned images, "
+                "and no OCR engine (Tesseract tessdata or rapidocr-onnxruntime) is installed on the server."
+            ),
+        )
+
     extracted_pages = _strip_repeated_edge_lines(extracted_pages)
+    if ocr_pages:
+        logger.info("Applied selective OCR to %d page(s) in '%s'.", ocr_pages, filename)
+
     documents = [
         Document(
             page_content=text,
-            metadata={"page": page_number, "source": filename},
+            metadata={
+                "page": page_number,
+                "source": filename,
+                "extraction_method": method,
+            },
         )
-        for page_number, text in extracted_pages
+        for page_number, text, method in extracted_pages
     ]
     return documents, thumbnail
-
