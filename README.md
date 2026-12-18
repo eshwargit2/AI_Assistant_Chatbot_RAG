@@ -11,7 +11,7 @@ PDFture.chat AI is a full-stack AI PDF document assistant built with **React**, 
   - **Only This Conversation**: Locks confidential PDFs strictly to a selected chat thread.
   - **All Conversations**: Shares reference PDFs across every chat in your library, with confirmation safeguards before switching a private document to shared.
 - **Full Supabase Persistence**: Stores user accounts, conversations, ordered chat messages, rendered page-1 thumbnails, and raw PDF binaries (`BYTEA`) in Supabase PostgreSQL.
-- **LangGraph Retrieval & Grounded Answers**: Uses PyMuPDF text extraction, `RecursiveCharacterTextSplitter` (`800` chunk size, `200` overlap), Gemini embeddings (`models/gemini-embedding-001`), hybrid semantic + lexical reranking, and a compiled LangGraph workflow (`retrieve` -> `generate` or `fallback`) powered by `gemini-3.5-flash-lite`.
+- **LangGraph Retrieval & Grounded Answers**: Uses PyMuPDF text extraction, `RecursiveCharacterTextSplitter` (`1000` chunk size, `220` overlap), Gemini embeddings (`models/gemini-embedding-001`), hybrid semantic + lexical reranking (vector similarity + BM25 RRF), and a compiled LangGraph workflow (`retrieve` -> `generate` or `fallback`) powered by `gemini-3.5-flash-lite`.
 - **Split-Screen Workspace & Responsive UI**: Drag-to-resize PDF pane, full-screen chat or maximized PDF view, mobile tab switcher with full-tab PDF viewer, ChatGPT-style inline message edit/resend/delete controls, first-page PDF Library cards, centered **Indexing Queue** progress modal, and light/dark themes.
 
 ---
@@ -22,24 +22,79 @@ PDFture.chat AI is a full-stack AI PDF document assistant built with **React**, 
 Project/
 ├── README.md
 ├── backend/
-│   ├── .env.example          # Environment variable template
-│   ├── requirements.txt      # Python dependencies
-│   ├── server.py             # FastAPI endpoints & static SPA fallback
-│   ├── auth.py               # Registration, PBKDF2 hashing & token verification
-│   ├── db.py                 # Supabase PostgreSQL schema & CRUD helpers
-│   ├── Rag.py                # PyMuPDF parsing, Chroma indexing & LangGraph pipeline
-│   └── llm.py                # Gemini LLM, embeddings & plain-text cleaning
+│   ├── .env.example                  # Environment variable template
+│   ├── requirements.txt              # Python dependencies
+│   ├── __init__.py                   # Backend package marker
+│   ├── server.py                     # FastAPI entrypoint, CORS, router mounting & SPA fallback
+│   ├── schemas.py                    # Shared Pydantic request/payload models
+│   ├── auth/                         # Authentication package
+│   │   ├── __init__.py               # Exports auth helpers & user flows
+│   │   ├── security.py               # Password strength checks, PBKDF2 hashing & HMAC tokens
+│   │   └── users.py                  # User registration & login against Supabase
+│   ├── db/                           # Supabase PostgreSQL persistence package
+│   │   ├── __init__.py               # Exports DB connection & CRUD helpers
+│   │   ├── connection.py             # Database URL normalization, connection context & init_db
+│   │   ├── documents.py              # PDF metadata & BYTEA binary CRUD
+│   │   └── conversations.py          # Conversations, chat messages & workspace hydration
+│   ├── llm/                          # Google Gemini LLM & embedding package
+│   │   ├── __init__.py               # Exports Gemini clients, prompts & cleaners
+│   │   ├── client.py                 # API key loading & cached Gemini LLM/embedding clients
+│   │   ├── prompts.py                # Answer/contextualize prompts & history formatting
+│   │   ├── formatter.py              # Plain-text response cleaning & content extraction
+│   │   └── service.py                # Query contextualization & grounded answer generation
+│   ├── rag/                          # Modular LangGraph RAG pipeline
+│   │   ├── __init__.py               # Public RAG pipeline exports
+│   │   ├── extractor.py              # PyMuPDF text/table extraction, reflow & page-1 thumbnail
+│   │   ├── chunking.py               # Sentence-aware overlapping document splitter
+│   │   ├── embedding.py              # Chroma vector indexing & PDFSession registry
+│   │   ├── retrieval.py              # Hybrid vector + BM25 RRF retrieval & neighbor expansion
+│   │   └── generator.py              # LangGraph workflow (retrieve -> generate/fallback) & citations
+│   └── routes/                       # Modular FastAPI API routes
+│       ├── __init__.py               # Aggregates & registers all API routers
+│       ├── deps.py                   # Bearer/query token dependency & session cleanup helpers
+│       ├── health.py                 # GET /api/health readiness endpoint
+│       ├── auth_routes.py            # POST /api/auth/register & /api/auth/login
+│       ├── workspace.py              # GET /api/workspace user hydration
+│       ├── documents.py              # Upload, preview streaming, scope update & document deletion
+│       ├── conversations.py          # Conversation sync & deletion endpoints
+│       └── chat.py                   # POST /api/ask RAG Q&A endpoint
 └── frontend/
-    ├── index.html
-    ├── package.json
-    ├── vite.config.js        # Vite + Tailwind v4 + /api proxy to :8000
+    ├── eslint.config.js              # ESLint configuration
+    ├── index.html                    # HTML shell entry
+    ├── package.json                  # Frontend dependencies & Vite scripts
+    ├── vite.config.js                # Vite + Tailwind CSS v4 + /api proxy to :8000
+    ├── public/                       # Static icons (app-icon.png, favicon.svg, icons.svg)
     └── src/
-        ├── App.jsx           # Router, auth guard & modal host
-        ├── api.js            # Fetch client with Bearer token headers
-        ├── context/          # WorkspaceProvider & Supabase sync state
-        ├── components/       # AppLayout, AuthModal, UploadScopeModal, UploadProcessPopup, Icon
-        └── pages/            # HomePage, DashboardPage, PdfUploadPage, ChatPage, ConversationsPage, PdfLibraryPage
+        ├── App.jsx                   # Router, auth guard & global modal host
+        ├── api.js                    # Fetch API client with Bearer token headers
+        ├── index.css                 # Tailwind CSS & global theme styles
+        ├── main.jsx                  # React root mount
+        ├── assets/                   # UI images & brand/icon assets
+        │   └── images/               # ai_chatbot_icon.png, pdf_icon.png
+        ├── context/                  # Global workspace state & Supabase sync
+        │   ├── WorkspaceContext.jsx  # WorkspaceProvider managing auth, PDFs & chats
+        │   └── useWorkspace.js       # Context consumer hook
+        ├── components/               # Reusable layout, auth & upload UI components
+        │   ├── AppLayout.jsx         # Sidebar navigation & responsive shell
+        │   ├── AuthModal.jsx         # 3D rotating Register/Login modal with strength meter
+        │   ├── ConfirmDeleteModal.jsx# Confirmation dialog for deletions
+        │   ├── ConfirmPublicModal.jsx# Safeguard dialog before sharing private PDFs
+        │   ├── Icon.jsx              # SVG icon wrapper component
+        │   ├── UploadProcessPopup.jsx# Centered indexing queue progress modal
+        │   └── UploadScopeModal.jsx  # Private vs. shared PDF access scope selector
+        └── pages/                    # Route-level application views
+            ├── HomePage.jsx          # Landing & feature overview page
+            ├── DashboardPage.jsx     # Workspace summary & quick actions
+            ├── PdfUploadPage.jsx     # Drag-and-drop PDF upload page
+            ├── ChatPage.jsx          # Split-screen PDF reader & grounded AI chat
+            ├── ConversationsPage.jsx # Saved conversation history list
+            └── PdfLibraryPage.jsx    # Uploaded PDF cards, scope controls & preview
 ```
+
+### Folder Responsibilities Summary
+
+- **Backend (`backend/`)**: Separates HTTP routing (`routes/`, `schemas.py`, `server.py`), authentication (`auth/`), PostgreSQL storage (`db/`), Gemini client/prompt orchestration (`llm/`), and the multi-stage PDF RAG workflow (`rag/`).
+- **Frontend (`frontend/`)**: Organizes API communication (`src/api.js`), shared state synchronization (`src/context/`), reusable modals/layout (`src/components/`), static/visual assets (`public/`, `src/assets/`), and route pages (`src/pages/`).
 
 ---
 
@@ -49,31 +104,32 @@ Project/
 
 ```mermaid
 flowchart LR
-    Client["React 19 + Vite SPA (Tailwind CSS v4)"] -->|"/api/* (JSON + Multipart)"| API["FastAPI Server (server.py)"]
-    API -->|"Register / Login / Verify"| Auth["Auth Module (auth.py)"]
-    API -->|"Users, Chats & PDF Binaries"| DB[("Supabase PostgreSQL (db.py)")]
-    API -->|"Upload & Q&A"| RAG["LangGraph RAG Pipeline (Rag.py)"]
-    RAG -->|"Text & Page-1 Thumbnail"| PyMuPDF["PyMuPDF Extractor"]
-    RAG -->|"Vector Search"| Chroma[("Chroma In-Memory Store")]
-    RAG -->|"Embeddings & Generation"| Gemini["Google Gemini API (llm.py)"]
+    Client["React 19 + Vite SPA (frontend/src)"] -->|"/api/* (JSON + Multipart)"| API["FastAPI Server (server.py + routes/)"]
+    API -->|"Register / Login / Verify"| Auth["Auth Package (auth/)"]
+    API -->|"Users, Chats & PDF Binaries"| DB[("Supabase PostgreSQL (db/)")]
+    API -->|"Upload & Q&A"| RAG["LangGraph RAG Package (rag/)"]
+    RAG -->|"Text, Tables & Thumbnail"| PyMuPDF["PyMuPDF Extractor (rag/extractor.py)"]
+    RAG -->|"Split & Vector Search"| Chroma[("Chroma Store (rag/chunking.py + embedding.py)")]
+    RAG -->|"Hybrid BM25 + RRF + Graph"| Generator["Retrieval & LangGraph (rag/retrieval.py + generator.py)"]
+    RAG -->|"Embeddings & Generation"| Gemini["Google Gemini Package (llm/)"]
 ```
 
 ### PDF Indexing & Question-Answering Workflow
 
 ```mermaid
 flowchart TD
-    Upload["User Uploads PDF + Chooses Scope (Private or Shared)"] --> Parse["PyMuPDF Extracts Text & Renders Page 1 JPEG"]
-    Parse --> Split["Split into Chunks (800 chars, 200 overlap)"]
-    Split --> Embed["Embed Chunks with gemini-embedding-001 into Chroma"]
-    Embed --> Persist["Save Metadata, Thumbnail & PDF Bytes to Supabase"]
+    Upload["User Uploads PDF + Chooses Scope (Private or Shared)"] --> Parse["rag/extractor.py Extracts Text, Tables & Page 1 JPEG"]
+    Parse --> Split["rag/chunking.py Splits into Chunks (1000 chars, 220 overlap)"]
+    Split --> Embed["rag/embedding.py Embeds Chunks (gemini-embedding-001) into Chroma"]
+    Embed --> Persist["db/documents.py Saves Metadata, Thumbnail & PDF Bytes to Supabase"]
     Persist --> Ask["User Asks Question in Chat"]
-    Ask --> AuthCheck["Verify Token & Authorized Session Ownership in Supabase"]
+    Ask --> AuthCheck["routes/deps.py + auth/ Verify Token & Session Ownership"]
     AuthCheck --> EnsureLoaded{"Vector Session in Memory?"}
     EnsureLoaded -->|"No (e.g. Server Restart)"| Rehydrate["Re-index Stored PDF Bytes from Supabase"]
-    EnsureLoaded -->|"Yes"| Retrieve["LangGraph Node: Retrieve + Hybrid Lexical Rerank"]
+    EnsureLoaded -->|"Yes"| Retrieve["rag/retrieval.py Hybrid Vector + BM25 RRF Retrieval"]
     Rehydrate --> Retrieve
-    Retrieve -->|"Relevant Chunks Found"| Generate["LangGraph Node: Generate Grounded Plain-Text Answer + Citations"]
-    Retrieve -->|"No Match"| Fallback["LangGraph Node: Return Not-Found Fallback"]
+    Retrieve -->|"Relevant Chunks Found"| Generate["rag/generator.py + llm/ Generate Grounded Answer + Citations"]
+    Retrieve -->|"No Match"| Fallback["rag/generator.py Return Not-Found Fallback"]
 ```
 
 ---
@@ -159,6 +215,8 @@ cd ..\backend
 | `GET` | `/api/documents/{doc_id}/file` | Streams stored PDF bytes inline for browser viewing |
 | `PATCH` | `/api/documents/{doc_id}` | Updates document access scope (`conversation` or `all`) |
 | `DELETE` | `/api/documents/{doc_id}` | Deletes PDF from Supabase and Chroma memory |
+| `DELETE` | `/api/documents` | Deletes all PDFs owned by the signed-in user |
+| `DELETE` | `/api/sessions/{session_id}` | Deletes an indexed PDF session from memory and Supabase |
 | `PUT` | `/api/conversations/{conv_id}` | Saves or updates a conversation and its ordered messages |
 | `DELETE` | `/api/conversations/{conv_id}` | Deletes a conversation, messages, and private PDFs |
 | `POST` | `/api/ask` | Runs LangGraph RAG pipeline across authorized PDF sessions |
