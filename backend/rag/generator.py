@@ -17,7 +17,10 @@ try:
 except ImportError:
     from llm import contextualize_question, generate_answer_with_metadata
 
-NO_ANSWER_TEXT = "I couldn't find this information in the PDF."
+NO_ANSWER_TEXT = (
+    "I'm sorry, but I couldn't find the requested information in the uploaded document. "
+    "Please try asking a question related to the available document content."
+)
 
 _PAGE_MENTION_RE = re.compile(
     r"\b(?:pages?|pp?\.?)\s*(\d+(?:\s*(?:,|and|&|-|to)\s*\d+)*)",
@@ -304,7 +307,10 @@ def generate_node(state: RagState) -> RagState:
     metrics["tokens"] = TokenUsage(**usage).to_dict()
     metrics["used_calculations"] = bool(calculations)
 
-    if answer.strip() == NO_ANSWER_TEXT:
+    clean_ans = answer.strip()
+    if clean_ans == NO_ANSWER_TEXT or clean_ans.lower().startswith(
+        "i'm sorry, but i couldn't find the requested information"
+    ):
         log_pipeline_event(
             "rag_ask",
             answered=False,
