@@ -7,7 +7,7 @@ import time
 from fastapi import HTTPException
 from langchain_core.documents import Document
 
-from .client import get_llm
+from .client import get_fast_llm, get_llm
 from .formatter import clean_answer, extract_response_text
 from .prompts import (
     ANSWER_PROMPT,
@@ -22,6 +22,13 @@ _LEADING_GREETING_RE = re.compile(
     r"^(?:hello|hi|hey|greetings|good\s+(?:morning|afternoon|evening))[!,.\s]+",
     re.IGNORECASE,
 )
+_ANSWER_PROJECT_ID_RE = re.compile(
+    r"\b([A-Za-z]{1,8}[-_]\d{1,6}(?:[-_][A-Za-z0-9]{1,8})*)\b"
+)
+_NON_ID_PREFIXES = {
+    "FY", "Q1", "Q2", "Q3", "Q4", "TLS", "AES", "SHA", "COVID", "ISO",
+    "HTTP", "HTTPS", "UTF", "PAGE", "PART", "SEC", "FIG", "NO", "ID",
+}
 _UNAVAILABLE_PREFIX = "i'm sorry, but i couldn't find the requested information"
 
 _FIRST_TURN_GREETING_RULE = (
@@ -38,17 +45,21 @@ _FOLLOWUP_GREETING_RULE = (
 def _enforce_greeting_rule(answer: str, is_first_turn: bool) -> str:
     """Ensure a greeting appears only on the first turn of a conversation."""
     clean = answer.strip()
-    if not clean or clean.lower().startswith(_UNAVAILABLE_PREFIX):
+    if not clean:
         return clean
+
+    # Strip any accidental greeting in front of the unavailable fallback message.
+    stripped_unavailable = _LEADING_GREETING_RE.sub("", clean).lstrip()
+    if stripped_unavailable.lower().startswith(_UNAVAILABLE_PREFIX):
+        return stripped_unavailable
 
     if is_first_turn:
         if not _LEADING_GREETING_RE.match(clean):
             return f"Hello! {clean}"
         return clean
 
-    stripped = _LEADING_GREETING_RE.sub("", clean).lstrip()
-    if stripped:
-        return stripped[0].upper() + stripped[1:]
+    if stripped_unavailable:
+        return stripped_unavailable[0].upper() + stripped_unavailable[1:]
     return clean
 
 
@@ -84,7 +95,7 @@ def contextualize_question(
 
     t0 = time.perf_counter()
     try:
-        response = (CONTEXTUALIZE_PROMPT | get_llm()).invoke(
+        response = (CONTEXTUALIZE_PROMPT | get_fast_llm()).invoke(
             {"history": history_text, "question": question}
         )
         rewritten = clean_answer(extract_response_text(response.content))
@@ -104,11 +115,54 @@ def contextualize_question(
     return question
 
 
+def _verify_requested_project_ids(
+    answer: str,
+    requested_project_ids: list[str] | None,
+) -> str:
+    """Verify any project IDs mentioned in the answer match requested_project_ids."""
+    if not requested_project_ids:
+        return answer
+    allowed = {pid.upper() for pid in requested_project_ids}
+    found_in_answer = {
+        m.group(1).upper()
+        for m in _ANSWER_PROJECT_ID_RE.finditer(answer)
+        if re.split(r"[-_0-9]", m.group(1).upper(), maxsplit=1)[0] not in _NON_ID_PREFIXES
+    }
+    unexpected = found_in_answer - allowed
+    if not unexpected:
+        return answer
+
+    logger.warning(
+        "Filtered unexpected non-requested project IDs %s from answer (requested=%s)",
+        sorted(unexpected),
+        sorted(allowed),
+    )
+    kept_lines: list[str] = []
+    for line in answer.splitlines():
+        line_ids = {
+            m.group(1).upper()
+            for m in _ANSWER_PROJECT_ID_RE.finditer(line)
+            if re.split(r"[-_0-9]", m.group(1).upper(), maxsplit=1)[0] not in _NON_ID_PREFIXES
+        }
+        if line_ids & unexpected:
+            continue
+        kept_lines.append(line)
+    filtered = "\n".join(kept_lines).strip()
+    if filtered:
+        return filtered
+    return (
+        f"I'm sorry, the requested project record(s) ({', '.join(requested_project_ids)}) "
+        "could not be verified in the uploaded document."
+    )
+
+
 def generate_answer_with_metadata(
     question: str,
     documents: list[Document],
     chat_history: list[dict[str, str]] | None = None,
     calculations: str | None = None,
+    project_constraints: str | None = None,
+    requested_project_ids: list[str] | None = None,
 ) -> tuple[str, dict[str, int]]:
     """Generate a grounded plain-text answer and return token usage metadata."""
     context = "\n\n---\n\n".join(
@@ -119,6 +173,7 @@ def generate_answer_with_metadata(
     is_first_turn = history_text == "None"
     greeting_rule = _FIRST_TURN_GREETING_RULE if is_first_turn else _FOLLOWUP_GREETING_RULE
     calc_block = calculations or ""
+    proj_block = project_constraints or ""
     t0 = time.perf_counter()
     try:
         response = (ANSWER_PROMPT | get_llm()).invoke(
@@ -127,6 +182,7 @@ def generate_answer_with_metadata(
                 "question": question,
                 "history": history_text,
                 "calculations": calc_block,
+                "project_constraints": proj_block,
                 "greeting_rule": greeting_rule,
             }
         )
@@ -149,7 +205,8 @@ def generate_answer_with_metadata(
         tokens["total_tokens"],
     )
     cleaned = clean_answer(extract_response_text(response.content))
-    return _enforce_greeting_rule(cleaned, is_first_turn), tokens
+    verified = _verify_requested_project_ids(cleaned, requested_project_ids)
+    return _enforce_greeting_rule(verified, is_first_turn), tokens
 
 
 def generate_answer(
@@ -157,6 +214,8 @@ def generate_answer(
     documents: list[Document],
     chat_history: list[dict[str, str]] | None = None,
     calculations: str | None = None,
+    project_constraints: str | None = None,
+    requested_project_ids: list[str] | None = None,
 ) -> str:
     """Generate a plain-text answer grounded in the retrieved PDF chunks."""
     answer, _ = generate_answer_with_metadata(
@@ -164,5 +223,7 @@ def generate_answer(
         documents,
         chat_history=chat_history,
         calculations=calculations,
+        project_constraints=project_constraints,
+        requested_project_ids=requested_project_ids,
     )
     return answer

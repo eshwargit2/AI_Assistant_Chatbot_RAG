@@ -1,8 +1,9 @@
-"""Supabase PostgreSQL connection factory, URL normalization, and schema initialization."""
+"""Supabase PostgreSQL connection pool, URL normalization, and schema initialization."""
 
 from __future__ import annotations
 
 import os
+import queue
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,6 +23,8 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 _INIT_LOCK = threading.Lock()
 _INITIALIZED = False
+_POOL_MAX_SIZE = 4
+_CONN_POOL: queue.LifoQueue[psycopg.Connection] = queue.LifoQueue(maxsize=_POOL_MAX_SIZE)
 
 
 def normalize_database_url(raw_url: str) -> str:
@@ -68,6 +71,39 @@ def _create_connection() -> psycopg.Connection:
         ) from error
 
 
+def _borrow_connection() -> psycopg.Connection:
+    """Borrow an alive pooled connection or open a new one."""
+    while True:
+        try:
+            conn = _CONN_POOL.get_nowait()
+        except queue.Empty:
+            return _create_connection()
+        if not conn.closed:
+            try:
+                conn.rollback()
+                return conn
+            except Exception:
+                pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _return_connection(conn: psycopg.Connection) -> None:
+    """Return a healthy connection to the pool or close it if full/broken."""
+    if conn.closed:
+        return
+    try:
+        conn.rollback()
+        _CONN_POOL.put_nowait(conn)
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def init_db() -> None:
     """Create application tables in Supabase PostgreSQL if they do not exist."""
     global _INITIALIZED
@@ -76,7 +112,8 @@ def init_db() -> None:
     with _INIT_LOCK:
         if _INITIALIZED:
             return
-        with _create_connection() as conn:
+        conn = _create_connection()
+        try:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS users (
@@ -154,13 +191,28 @@ def init_db() -> None:
                 """
             )
             conn.commit()
+            _return_connection(conn)
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise
         _INITIALIZED = True
 
 
 @contextmanager
 def get_connection() -> Iterator[psycopg.Connection]:
-    """Yield an initialized Supabase PostgreSQL connection."""
+    """Yield an initialized, pooled Supabase PostgreSQL connection."""
     init_db()
-    with _create_connection() as conn:
+    conn = _borrow_connection()
+    try:
         yield conn
-
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        raise
+    else:
+        _return_connection(conn)

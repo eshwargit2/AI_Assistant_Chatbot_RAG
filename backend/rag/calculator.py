@@ -118,23 +118,6 @@ def compute_numeric_verification(
                     f"-> difference = {_format_num(delta)}{unit_suffix} ({pct:+.2f}%)"
                 )
 
-            # Detect table rows with >= 2 numeric values and provide sum/difference helper.
-            if "|" in clean_line and not clean_line.startswith("---"):
-                nums = [_to_float(m) for m in _NUMBER_TOKEN_RE.findall(clean_line)]
-                if len(nums) >= 2 and len(nums) <= 6:
-                    row_sum = sum(nums)
-                    seen_lines.add(clean_line)
-                    if len(nums) == 2:
-                        diff = nums[0] - nums[1]
-                        findings.append(
-                            f"- {page_label} table row [{clean_line[:90]}]: "
-                            f"sum = {_format_num(row_sum)}, difference = {_format_num(diff)}"
-                        )
-                    else:
-                        findings.append(
-                            f"- {page_label} table row [{clean_line[:90]}]: sum = {_format_num(row_sum)}"
-                        )
-
             if len(findings) >= 6:
                 break
         if len(findings) >= 6:
