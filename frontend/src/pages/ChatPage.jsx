@@ -14,6 +14,32 @@ function formatSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+function renderHighlightedSnippet(text, query) {
+  if (!text) return null
+  const terms = Array.from(
+    new Set(
+      String(query || '')
+        .toLowerCase()
+        .match(/[a-z0-9]{3,}/g) ?? [],
+    ),
+  )
+  if (!terms.length) return text
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi')
+  return text.split(regex).map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark
+        key={idx}
+        className="rounded bg-amber-200/80 px-0.5 text-[#11131c] dark:bg-amber-400/30 dark:text-amber-100"
+      >
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  )
+}
+
 export default function ChatPage() {
   const {
     conversations,
@@ -49,6 +75,8 @@ export default function ChatPage() {
   const [isResizing, setIsResizing] = useState(false)
   const [mobileTab, setMobileTab] = useState('chat')
   const [copiedId, setCopiedId] = useState(null)
+  const [searchScope, setSearchScope] = useState('all') // 'all' | 'selected'
+  const [activeCitation, setActiveCitation] = useState(null)
 
   const splitRef = useRef(null)
   const endRef = useRef(null)
@@ -113,8 +141,32 @@ export default function ChatPage() {
     e?.preventDefault()
     const trimmed = question.trim()
     if (!trimmed || isAsking) return
-    sendQuestion(trimmed)
+    const targetIds =
+      searchScope === 'selected' && selectedPdf?.id ? [selectedPdf.id] : null
+    sendQuestion(trimmed, targetIds)
     setQuestion('')
+  }
+
+  function handleCitationClick(citation, targetPage = null, answerText = '') {
+    const match = accessibleDocuments.find((d) => d.name === citation.filename)
+    if (!match) return
+    const page = targetPage ?? citation.pages?.[0] ?? 1
+    const snippetObj =
+      citation.snippets?.find((s) => s.page === page) ??
+      citation.snippets?.[0] ??
+      null
+    setSelectedPdfId(match.id)
+    setActiveCitation({
+      docId: match.id,
+      filename: match.name,
+      page,
+      text: snippetObj?.text || '',
+      query: answerText,
+    })
+    if (viewMode !== 'split') {
+      setViewMode('split')
+    }
+    setMobileTab('pdf')
   }
 
   function handleFileChange(e) {
@@ -431,33 +483,41 @@ export default function ChatPage() {
                                     Sources:
                                   </span>
                                   {msg.citations.map((c) => (
-                                    <button
+                                    <div
                                       key={c.filename}
-                                      type="button"
-                                      onClick={() => {
-                                        const match = accessibleDocuments.find(
-                                          (d) => d.name === c.filename,
-                                        )
-                                        if (match) {
-                                          setSelectedPdfId(match.id)
-                                          if (viewMode !== 'split') {
-                                            setViewMode('split')
-                                          }
-                                          setMobileTab('pdf')
-                                        }
-                                      }}
                                       className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-medium text-[#3730a3] dark:border-indigo-500/30 dark:bg-[#0d1019] dark:text-indigo-300"
                                     >
-                                      <Icon name="file" size={11} />
-                                      <span className="max-w-[140px] truncate">
-                                        {c.filename}
-                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleCitationClick(c, null, msg.content)
+                                        }
+                                        title={`Open ${c.filename}`}
+                                        className="inline-flex items-center gap-1 text-left hover:underline"
+                                      >
+                                        <Icon name="file" size={11} />
+                                        <span className="max-w-[140px] truncate">
+                                          {c.filename}
+                                        </span>
+                                      </button>
                                       {c.pages?.length > 0 && (
-                                        <span className="font-mono text-[10px]">
-                                          p.{c.pages.join(',')}
+                                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px]">
+                                          {c.pages.map((p) => (
+                                            <button
+                                              key={p}
+                                              type="button"
+                                              onClick={() =>
+                                                handleCitationClick(c, p, msg.content)
+                                              }
+                                              title={`Jump to Page ${p} and highlight snippet`}
+                                              className="rounded px-1 py-0.2 hover:bg-indigo-100 dark:hover:bg-indigo-500/30"
+                                            >
+                                              p.{p}
+                                            </button>
+                                          ))}
                                         </span>
                                       )}
-                                    </button>
+                                    </div>
                                   ))}
                                 </div>
                               )}
@@ -593,6 +653,37 @@ export default function ChatPage() {
                 isChatFull ? 'mx-auto w-full max-w-4xl' : ''
               }`}
             >
+              {accessibleDocuments.length > 1 && (
+                <div className="mb-1.5 flex items-center gap-1.5 px-1.5">
+                  <span className="text-[11px] font-medium text-slate-400">
+                    Search:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchScope('all')}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                      searchScope === 'all'
+                        ? 'bg-indigo-100 text-[#3730a3] dark:bg-indigo-500/25 dark:text-indigo-200'
+                        : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    All PDFs ({accessibleDocuments.length})
+                  </button>
+                  {selectedPdf && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchScope('selected')}
+                      className={`max-w-[200px] truncate rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                        searchScope === 'selected'
+                          ? 'bg-indigo-100 text-[#3730a3] dark:bg-indigo-500/25 dark:text-indigo-200'
+                          : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {selectedPdf.name} only
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex items-end gap-2">
                 <textarea
                   ref={inputRef}
@@ -785,11 +876,49 @@ export default function ChatPage() {
               </div>
             )}
 
-            <div className="flex min-h-0 flex-1 flex-col p-1.5 sm:p-3">
+            <div className="flex min-h-0 flex-1 flex-col gap-2 p-1.5 sm:p-3">
+              {activeCitation &&
+                selectedPdf &&
+                activeCitation.docId === selectedPdf.id &&
+                activeCitation.text && (
+                  <div className="shrink-0 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-slate-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-slate-200">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="font-semibold text-amber-900 dark:text-amber-300">
+                        Highlighted Source · {activeCitation.filename} (Page{' '}
+                        {activeCitation.page})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveCitation(null)}
+                        aria-label="Close highlighted excerpt"
+                        className="text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </div>
+                    <p className="m-0 leading-relaxed">
+                      {renderHighlightedSnippet(
+                        activeCitation.text,
+                        activeCitation.query,
+                      )}
+                    </p>
+                  </div>
+                )}
+
               {selectedPdf?.previewUrl ? (
                 <iframe
+                  key={`${selectedPdf.id}-${
+                    activeCitation?.docId === selectedPdf.id
+                      ? activeCitation.page
+                      : 'top'
+                  }`}
                   title={selectedPdf.name}
-                  src={`${selectedPdf.previewUrl}#navpanes=0&view=FitH`}
+                  src={`${selectedPdf.previewUrl}#${
+                    activeCitation?.docId === selectedPdf.id &&
+                    activeCitation.page
+                      ? `page=${activeCitation.page}&`
+                      : ''
+                  }navpanes=0&view=FitH`}
                   className={`h-full min-h-[320px] w-full flex-1 rounded-xl border border-slate-200 bg-white dark:border-slate-800 ${
                     isResizing ? 'pointer-events-none' : ''
                   }`}

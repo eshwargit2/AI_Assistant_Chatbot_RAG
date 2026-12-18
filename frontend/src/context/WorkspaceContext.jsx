@@ -687,13 +687,23 @@ export function WorkspaceProvider({ children }) {
   )
 
   const fetchAndAppendAnswer = useCallback(
-    async (convId, questionText) => {
+    async (convId, questionText, targetSessionIds = null) => {
       setIsAsking(true)
       try {
-        const sessionIds = accessibleDocuments.map((d) => d.id)
+        const sessionIds =
+          Array.isArray(targetSessionIds) && targetSessionIds.length > 0
+            ? targetSessionIds
+            : accessibleDocuments.map((d) => d.id)
+        const priorConv = conversationsRef.current.find((c) => c.id === convId)
+        const chatHistory = (priorConv?.messages ?? [])
+          .slice(0, -1)
+          .filter((m) => !m.isError && m.content?.trim())
+          .slice(-6)
+          .map((m) => ({ role: m.role, content: m.content }))
+
         let data
         try {
-          data = await askQuestion(sessionIds, questionText)
+          data = await askQuestion(sessionIds, questionText, chatHistory)
         } catch (firstErr) {
           const reuploadable = accessibleDocuments.filter(
             (d) => filesRef.current[d.id],
@@ -706,7 +716,7 @@ export function WorkspaceProvider({ children }) {
             await Promise.all(
               reuploadable.map((d) => uploadPdf(d.id, filesRef.current[d.id])),
             )
-            data = await askQuestion(sessionIds, questionText)
+            data = await askQuestion(sessionIds, questionText, chatHistory)
           } else {
             throw firstErr
           }
@@ -764,7 +774,7 @@ export function WorkspaceProvider({ children }) {
   )
 
   const sendQuestion = useCallback(
-    async (text) => {
+    async (text, targetSessionIds = null) => {
       if (isAsking) return
       setNotice(null)
       if (!accessibleDocuments.length) {
@@ -815,7 +825,7 @@ export function WorkspaceProvider({ children }) {
       setConversations(conversationsRef.current)
       syncConversationApi(nextConv).catch(() => {})
 
-      await fetchAndAppendAnswer(convId, text)
+      await fetchAndAppendAnswer(convId, text, targetSessionIds)
     },
     [accessibleDocuments, activeConversation, isAsking, fetchAndAppendAnswer],
   )
